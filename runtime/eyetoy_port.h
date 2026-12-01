@@ -17,6 +17,8 @@ namespace eyetoy
     void installAudio(bozo::libs::Libraries &libraries);
     // The camera at the game's video library (runtime/eyetoy_camera.cpp).
     void installCamera(bozo::port::Registry &registry);
+    // The game's renderer, native (runtime/eyetoy_render.cpp).
+    void installRender(bozo::port::Registry &registry);
     // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.
     void traceRpc(uint64_t frame);
 } // namespace eyetoy

@@ -144,6 +144,28 @@ cdvdman) holds the constant (`ori ..., 0x2345` at file offset `0x7188`): the gam
 sound modules (BozoEngine `docs/native-irx.md`: a static translation running on native libsd and the mixer, no IOP
 model) or as a native server written for its protocol (`SOUND_FlushIOPCommand` 0x172740 is the EE side).
 
+### Boots 3 to 8: sound, camera, files, the first frame's sync
+
+- **Sound** (boot 4): `LIBSD`, `SDRDRV` and `MSTR61D` compiled to C++ (`tools/eyetoy_bozo_audio.py`: 62, 13 and 211
+  functions, none rejected) run on the engine's native IRX host: "SDR driver version 4.0.1", "MultiStream V6.2 Thread
+  Load"; `SOUND_InitIOP` passes. MSTR61D imports `cdvdman` 10 (`sceCdSearchFile`), which the host does not provide
+  yet: not reached so far; if it is, it is a request for the engine's maintainers.
+- **IOP reboot**: `sceSifRebootIop` resets the compiled-module host and clears every RPC server, so WADLINK's server
+  is installed as the game loads `WADLINK.IRX` (`runtime/eyetoy_audio.cpp`'s module loader), as on the console.
+- **No camera** (boot 5, `runtime/eyetoy_camera.cpp`): `sceCamera::init` 0x158260 binds service `0x1394998 + index`
+  and sends function `0xb` (`sceCamera::send` 0x1583c0: a 4-word packet at `0x3f9e10`, the result in reply word 0).
+  Answered -1 (nothing bound): the game prints "camera driver not communicating. Giving up.", "video not
+  initialized." and carries on. `BindAudioDevice` 0x16c570 (the microphone, service `0x80000213`) answered 0: "Vision
+  failed to bind to ov519 audio device." Both are the game's own paths.
+- **Files** (boot 7): the game names its files `..\data\LoadingWorld\load5.eti`; the server drops leading `./`
+  and `../`. The loading screen's three files open and read.
+- **The first frame** (boot 8, `runtime/eyetoy_render.cpp`): `DmaSync::Sync_Vu1_Gif_GS` 0x124fc0 spins on VPU-STAT
+  bit 8 (`cfc2 $29`), `GIF_STAT` and the GS's `CSR`: answered at once (nothing is modelled to wait for). Then
+  `DmaSync::KickDMA` 0x1253c0 starts VIF1 (`0x10009000`) and GIF (`0x1000a000`) chains and
+  `DmaSync::DmaInterruptHandler` 0x125080 reaches a `break` at 0x125358 (its own check of the channel's state after
+  the transfer). **This is where the native renderer starts**: the game's chains (`Renderer`, `DisplayList`,
+  `DmaSync::KickDMA`) answered and drawn natively, as Amplitude's and TMB's renderers do.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
