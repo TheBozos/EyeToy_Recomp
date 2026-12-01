@@ -36,3 +36,7 @@ __pycache__/
 
 # The player folder this machine uses (PS2X_USER_DIR: save states, memory cards, settings)
 user/
+
+# Live camera pictures (never committed or published: test with the synthetic camera)
+captures/
+camera_captures/

@@ -1,16 +1,104 @@
 # EyeToy_Recomp: notes
 
-How the port of *EyeToy: Play* (NTSC-U, `SCUS-97319`) is made, stage by stage, and what each stage found. Written as the work goes.
+How the port of *EyeToy: Play* (NTSC-U, `SCUS-97319`) is made, stage by stage, and what each stage found. Written as the
+work goes, so the next session can pick up cold.
 
 ## The disc
 
-- Serial `SCUS-97319`, executable `SCUS_973.19`, SHA-1 `aeba6ae74e01512616f09358543472887563c6e9`.
-- Layout, modules, the executable's sections and what is stripped: _to fill in_.
+- `SYSTEM.CNF`: `BOOT2 = cdrom0:\SCUS_973.19;1`, `VER = 1.00`, `VMODE = NTSC`.
+- Serial `SCUS-97319`, executable `SCUS_973.19` (4,810,020 bytes), SHA-1 `aeba6ae74e01512616f09358543472887563c6e9`
+  (`scripts/extract_iso.sh` refuses any other).
+- Root: `SCUS_973.19`, `DATA.WAD` (603,600,896 bytes, the game's data), `MOVIES/` (`HOWNTSC1/2.PSS`, the "how to"
+  movies; `SPNTSC1/2.PSS`), `MODULES/`: `IOPRP253.IMG`, `LIBSD`, `MCMAN`, `MCSERV`, `MSTR61D` ("multi_streamer"),
+  `OV519` (the EyeToy camera and its microphone), `PADMAN`, `SDRDRV`, `SIO2MAN`, `USBD`, `WADLINK` (the `wadlink0:`
+  device over `DATA.WAD`). The ELF also names `MODULES/OV511.IRX` (the older camera; not on this disc) and `mem2mb.irx`.
+
+## The executable
+
+- **Not stripped**: a full `.symtab` (22,978 symbols, 7,754 functions, C++ names mangled the Metrowerks way, e.g.
+  `Update__6VisionFv`) and the relocations (`.relmain`). A **Metrowerks CodeWarrior** build (`.mwcats` section). No
+  symbol map from other games is needed.
+- One PROGBITS section `main`, `0x100000`..`0x3ba180`, holding code *and* data; `heap` at `0x472780` (NOBITS). Code
+  symbols run to `0x3b56c0`, the static constructors (`__sinit_*.cpp`) sit at `0x37d300`.. after the data.
+- First trial (bozo-recomp of engine 0.7.4, run on the ELF as it is): 11,495 functions, 619,537 instructions, 835
+  untranslated (833 unknown words, `pdivuw`, `tlbr`) and 444 warnings. The data inside `main` is taken as code (576
+  "functions" from `0x365000` up, at odd addresses: the data's own labels). Next step: a prepare tool (like
+  Amplitude's `tools/amp_prepare.py`) that gives bozo-recomp only the code, from the FUNC symbols' extents.
+
+## The camera (the hard part)
+
+Found 2026-12-01 from the symbols, before any code ran. Nothing of this is built yet.
+
+**IOP side, `OV519.IRX`** (27,824 bytes; keeps its symbols): the USB driver of the EyeToy (OmniVision OV519 bridge).
+`camera_init`, `camera_set_mode`, `set_frame_rate`, `set_auto_compression`/`compression_level`, `frame_size`,
+`width`/`height`, `flash_led_on/off` (the camera's LED), `usb_isoc_*` (isochronous transfers through `USBD.IRX`:
+`sceUsbdRegisterLdd`, `sceUsbdOpenPipe`, `sceUsbdMultiIsochronousTransfer`), `send_frame_to_ee`,
+`ee_bitstream_bufnum`, `dma2ee_thread` (frames pushed to the EE with `sceSifSetDma` + `sceSifSendCmd`, not as RPC
+replies), `cam_dispatch` (its RPC server, `sceSifRegisterRpc`). The microphone: `ov519Mic*`, `ov519MicSifRpcThread`,
+`mic_data_ready` (its own RPC server).
+
+**EE side, Sony's `sceVideo` library** (linked into the game): `sceVideo` (source, format, size, attributes),
+`sceVideoStream` with `ov519VideoStream`, `ov511VideoStream` (`init`, `stop`, `compressed_get`) and
+**`fileVideoStream`** (a stream read from a file: the shape a recorded test clip can take). The EE receives the
+camera's compressed bitstream (`sceSifAddCmdHandler`, `_sceSifCmdIntrHdlr`) and decodes it on the **IPU**:
+`ipu_decompressYCrCb`, `ipu_decompressY`, `ipu_decompressCrCb`, `ipu_decompressRGB`, `unpackIpuRGB32`, `_ipuVdec`,
+`sceIpuInit`/`sceIpuSync`.
+
+**The game's own `Vision` class** (all named): `Initialise(MemPool&, int)`, `LoadIOPModules`, `Start`/`Stop`,
+`Update`, `IsCameraAttached`, `ChangeCameraSettings(SceVideoSource, SceVideoFormat, SceVideoSize, int)`,
+`GetVideoFrameRate`/`Size`/`Format`/`Source`, `GetLiveVideoRGBA`, `GetVideoTexture`, `ScaleVideoTexture`, the motion
+detection (`GetMotionBuffer`, `SetMotionThreshold`, `IsCovered`, `SetLowLight`, `image_count_rect16`, `subRect`,
+`add8To16Rect`, `MotionButton::Update/Triggered/GetMotion`), and the video messages recorded with sound
+(`avcInitialise`, `avcRecord`, `avcPlay`, `avcGetAudioLevel`, ...; `AudioVideoCapture.cpp`). "Camera unplugged" has
+its own screens (`mg_camera_unplugged.cpp`, `CameraUnpluggedScreen.cpp`, `HideAllGraphicsForCameraUnpluggedCallback`).
+
+**What BozoEngine 0.7.5 has**: native SIF RPC servers (`sif.servers`), a per-module loader hook
+(`sif.moduleLoader`), IRX modules compiled to C++ on a strict subset of IOP imports (`docs/native-irx.md`), FFmpeg,
+an IPU stream decoder (`bozo/libs/ipu_stream.h`), memory cards, pads, the mixer. **Missing**: USB (`usbd`), any
+webcam capture, an IOP-to-EE SIF command path for a compiled module, and the EE-side `sceSifRegisterRpc` family.
+
+**The plan**: no USB, no `OV519.IRX`, no IPU emulation. The port replaces the camera at the game's own library level
+(`ov519VideoStream` and the `ipu_decompress*` calls, all named) and hands the game decoded frames in the layout it
+expects, from a `CameraSource` interface:
+
+- `none`: no camera; the game takes its own "camera unplugged" path (boot and menus must work this way).
+- `synthetic` / `clip`: a generated pattern or a recorded clip, for the headless bot and the regression records.
+  **Every public screenshot comes from these.** Live-camera pictures are never published (the user's rule).
+- `webcam`: Media Foundation on Windows (Linux later). Opened only when the game starts the stream, closed when it
+  stops; the window shows when it is on; mirrored image, camera choice and resolution in the settings. Never opened
+  by a headless or automated run.
+- Later, possibly: the original EyeToy read directly over USB (Windows has no driver for it; the user owns one).
+
+The microphone (video messages) follows the same pattern later.
+
+## DATA.WAD
+
+Worked out 2026-12-01 from the file; `tools/eyetoy_wad.py` lists or extracts it (never commit the output). All
+little-endian:
+
+| Where | What |
+|---|---|
+| `0x0` | `u32 names_size`; then `names_size` bytes: `u16` 46, NUL-terminated names. A name offset counts from byte 4 |
+| `4 + names_size` (`0x150b8`) | `u32 dir_count` (268); `dir_count` x `{i32 name, child_count, first_child, next_sibling, file_count, first_file}`; dir 0 is the root `.`, -1 = none |
+| then (`0x169dc`) | `u32 file_count` (6,743); `file_count` x `{u32 name, offset, size}` |
+| `0x2a800` | the data: the header rounded up to 2048 bytes; offsets count from here, files start on 2048-byte sectors |
+
+Every file is reached from the root and ends inside the pack. Tree: `DATA/` with `LOADINGWORLD`, `HUB`, `STARTWORLD`,
+`FX`, `VIDEOMESSAGE`, `CREDITS` and one folder per mini-game (`BOXING`, `WISHIWASHI`, `ROCKETRUMBLE`, `WHACKAMOLE`,
+`BEATFREAK`, `BOOGIEDOWN`, `KUNGFOO`, `KEEPUPS`, `GHOSTCATCHER`, `UFO`, `PLATESPINNER`, `MIRRORTIME`), each with
+`TEXTURES`, `MODELS`, `ANIMS`, `SOUNDS`, `FONTS`, `STRINGS`, `PARTICLES`, `DIALOGUE/<language>`. File types: `.ETI`
+(1,685, textures; magic `BMOC`), `.MIH`/`.MIB` (1,516 pairs, sound header/body), `.ETA` (632, animations), `.ETC`
+(295), `.TXT` (210, strings), `.FNT` (128), `.MSH`/`.MSB` (27), `.XML` (25), `.RAW` (10).
+
+The game reaches it through `WADLINK.IRX` (`wadlink0:`; `WadHandler::PSSifLoadModule`, `FileSystemInitCD`,
+`cacheRead`): the port's native answer will be a `wadlink0:` device reading this index.
 
 ## Stages
 
-1. Extract the disc (`scripts/extract_iso.sh`), check the executable.
-2. Symbol map (`scripts/symbols.sh <reference.elf>...`): library names matched from other games' executables, then read by hand.
-3. Recompile with bozo-recomp; unresolved jumps and code inside data are listed and handled.
-4. Runtime: answer each kernel and library call the game makes; first frame, then the title, menus, gameplay.
-5. Native drawing and sound, movies, save states, memory cards.
+1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
+2. Engine: BozoEngine 0.7.5 pinned (`cmake/bozo_engine.json`); `scripts/build_tools.sh` builds bozo-recomp and
+   bozo-externals under the bench lock.
+3. Prepare the ELF (code only), recompile with bozo-recomp; unresolved jumps and code inside data handled.
+4. Runtime: answer each kernel and library call; `wadlink0:`; first boot to the menus with no camera.
+5. Native drawing and sound, movies, memory cards, input.
+6. The camera path (above), then the headless route bot on the synthetic camera, then the player zip and launcher.
