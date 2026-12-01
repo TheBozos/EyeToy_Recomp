@@ -107,7 +107,6 @@ The game reaches it through `WADLINK.IRX` (`wadlink0:`; `WadHandler::PSSifLoadMo
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
 2. Engine: BozoEngine 0.7.5 pinned (`cmake/bozo_engine.json`); `scripts/build_runtime.sh` builds bozo-recomp and bozo-externals with the port, under
    the bench lock (`scripts/bench_run.sh --alone 40 "build" scripts/build_runtime.sh`).
-   bozo-externals under the bench lock.
 3. Prepare the ELF (code only), recompile with bozo-recomp; unresolved jumps and code inside data handled.
 4. Runtime: answer each kernel and library call; `wadlink0:`; first boot to the menus with no camera.
 5. Native drawing and sound, movies, memory cards, input.
