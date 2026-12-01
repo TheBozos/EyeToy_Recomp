@@ -7,6 +7,7 @@
 #include "eyetoy_audio_modules.h"
 #include "eyetoy_port.h"
 #include "bozo/audio/mixer.h"
+#include "bozo/libs/cd.h"
 #include "bozo/libs/guest.h"
 #include "bozo/libs/libraries.h"
 #include <cctype>
@@ -63,6 +64,61 @@ namespace eyetoy
         addEyetoyAudioImages(*sound);
         // MSTR61D reads its streams from the disc through cdvdman: the engine's synchronous native disc backend.
         sound->useNativeDiscFiles();
+        // SOUND_GetFileInfo(id, name) 0x584d4, MSTR61D's: a stream's file as 0x628cc its first sector, 0x628d0 its
+        // size, 0x628d4 1 when read from the disc by sector (cdvdman's sceCdRead) or 0 through ioman, 0x628d8 the id
+        // (16 bits); returns 0 when found, else -1. The game names its sounds "wadlink0:..\data\...": files inside
+        // DATA.WAD, which WADLINK.IRX served through ioman on the console. Here they are DATA.WAD's sectors on the disc,
+        // read by sector; "cdrom0:" names are the disc's own files (the routine's own sceCdSearchFile path).
+        sound->bindNative(0x584d4, [](bozo::native::irx::Env &e) {
+            e.w32(0x628d8u, e.cpu.gpr[4] & 0xffffu);
+            e.w32(0x628d0u, 0);
+            std::string name;
+            for (uint32_t a = e.cpu.gpr[5]; name.size() < 256; ++a)
+            {
+                const char c = static_cast<char>(e.r8(a));
+                if (!c)
+                    break;
+                name += c;
+            }
+            uint32_t lbn = 0, bytes = 0;
+            bool found = false;
+            auto lower = name;
+            for (char &c : lower)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (lower.rfind("wadlink0:", 0) == 0)
+                found = locateWadFile(*g_libraries, name, lbn, bytes);
+            else if (lower.rfind("cdrom0:", 0) == 0)
+            {
+                std::string path = name.substr(7);
+                if (path.find(';') == std::string::npos)
+                    path += ";1";
+                std::string err;
+                auto &disc = g_libraries->cd.disc;
+                found = (disc.isOpen() || disc.open(g_libraries->cd.imagePath, err)) && disc.findFile(path, lbn, bytes);
+            }
+            if (found)
+            {
+                e.w32(0x628ccu, lbn);
+                e.w32(0x628d0u, bytes);
+                e.w32(0x628d4u, 1);
+                // Read by sector, MSTR61D learns that a read is done from cdvdman's callback: its CD set-up (0x593f8,
+                // a command the game sends only for discs it streams from directly) registers 0x4ef20, the notifier
+                // its ioman reads call themselves, with sceCdCallback. The game's files came through WADLINK's ioman
+                // device and never needed it, so it is registered here, as that set-up does (its import stub 0x4d268).
+                const uint32_t ra = e.cpu.gpr[31], a0 = e.cpu.gpr[4];
+                e.cpu.gpr[4] = 0x4ef20u;
+                e.cpu.gpr[31] = 0x584d4u;
+                e.call(0x4d268u, 0x584d4u);
+                e.cpu.gpr[31] = ra;
+                e.cpu.gpr[4] = a0;
+            }
+            else
+                std::fprintf(stderr, "[eyetoy:sound] SOUND_GetFileInfo: no file %s\n", name.c_str());
+            if (std::getenv("EYETOY_TRACE_SOUND_FILES"))
+                std::printf("[eyetoy:sound] %s: sector %u, %u bytes\n", name.c_str(), lbn, bytes);
+            e.cpu.gpr[2] = found ? 0u : 0xffffffffu;
+            e.cpu.pc = e.cpu.gpr[31];
+        });
         libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(cycle); };
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)
         { sound->writeBuffer(address, bytes, count); };

@@ -251,6 +251,19 @@ namespace eyetoy
         }
     } // namespace
 
+    bool locateWadFile(bozo::libs::Libraries &libraries, const std::string &path, uint32_t &lbn, uint32_t &bytes)
+    {
+        if (!load(libraries))
+            return false;
+        const auto it = g_wad.files.find(normalise(path));
+        // DATA.WAD's files start on sector boundaries (the data at the header rounded up to 2048, each file padded).
+        if (it == g_wad.files.end() || it->second.offset % bozo::libs::kSectorBytes)
+            return false;
+        lbn = g_wad.lbn + static_cast<uint32_t>(it->second.offset / bozo::libs::kSectorBytes);
+        bytes = it->second.size;
+        return true;
+    }
+
     void installWad(bozo::libs::Libraries &libraries)
     {
         libraries.sif.servers[kService] = serve;
