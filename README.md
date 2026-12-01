@@ -10,7 +10,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-starting-e0a100)
+![Status](https://img.shields.io/badge/status-early%20bring--up-e0a100)
 
 </div>
 
@@ -25,27 +25,37 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
+**Early bring-up: nothing is drawn yet, and the camera is not supported yet.** The headless runner boots the game
+through its IOP set-up, sound driver and file system to the loading screen's first frame, where the native renderer
+has to start. There is no window build yet.
+
 | Milestone | |
 |---|:---:|
-| Disc layout, executable sections and IOP modules mapped | ⏳ |
-| Whole program recompiled by bozo-recomp | ⏳ |
-| Library symbol map for the executable | ⏳ |
-| Port build (`eyetoy-headless`, `eyetoy`) linked against BozoEngine | ⏳ |
-| Boot, memory-card check, logos | ⏳ |
-| Title screen and menus | ⏳ |
-| Gameplay | ⏳ |
-| Save states, memory-card saves | ⏳ |
+| Disc layout, executable sections, IOP modules and `DATA.WAD`'s index mapped | ✅ |
+| Whole program recompiled by bozo-recomp: 7,767 functions, no untranslated instruction (the executable keeps its symbols) | ✅ |
+| Headless runner (`eyetoy-headless`) linked against BozoEngine 0.7.5 | ✅ |
+| The game's files read natively from `DATA.WAD` on your disc (WADLINK's protocol answered) | ✅ |
+| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc; it starts, untested for sound | 🔧 |
+| Starts with no camera and no microphone (the game's own "no camera" paths), up to the loading screen | ✅ |
+| Drawing: the loading screen, logos, menus (native renderer) | ⏳ |
+| Window build (`eyetoy`), controller input, memory cards, movies | ⏳ |
+| **The camera**: a simulated camera for tests, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
+| Mini-games playable | ⏳ |
+| Save states, player release | ⏳ |
 | Linux build | ⏳ |
+
+✅ works · 🔧 in progress · ⏳ not reached yet
 
 ## Building
 
 You need your own disc image. On Windows, from an MSYS2 UCRT64 shell with GCC, CMake and Ninja:
 
 ```bash
-git clone --recurse-submodules https://github.com/TheBozos/EyeToy_Recomp.git
+git clone https://github.com/TheBozos/EyeToy_Recomp.git
 cd EyeToy_Recomp
+cmake -P cmake/bozo_engine_fetch.cmake             # the pinned BozoEngine release into BozoEngine/
 scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ (checks the executable's SHA-1)
-scripts/build_runtime.sh                           # builds eyetoy-headless and eyetoy
+scripts/build_runtime.sh                           # builds eyetoy-headless (pass -DEYETOY_ISO=<your iso>)
 scripts/run.sh --frames 600                        # the headless runner
 ```
 
