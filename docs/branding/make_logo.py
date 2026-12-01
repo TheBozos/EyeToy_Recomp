@@ -1,5 +1,5 @@
 """The Bozos' logo (python make_logo.py), Twisted Metal: Black's variant (python make_logo.py tmb), Valkyrie Profile 2:
-Silmeria's (python make_logo.py vp2s) The Lord of the Rings: The Third Age's (python make_logo.py tta) and Onimusha: Warlords' (python make_logo.py oni): a clown face
+Silmeria's (python make_logo.py vp2s) The Lord of the Rings: The Third Age's (python make_logo.py tta) and Onimusha: Warlords' (python make_logo.py oni) and EyeToy: Play's (python make_logo.py eyetoy): a clown face
 drawn from retro console shapes (cross and triangle eyes, a round red nose, square teeth), on the PS2 BIOS blue with boot
 towers, in RecompWatcher's colours. Writes PNGs: the icon, the wordmark, a banner; vp2s and tta also write the game
 window's icon (port/app/vp2s.ico, runtime/app/tta.ico, runtime/app/onimusha.ico). From TMB_Recomp's docs/branding/make_logo.py, as VP2S_Recomp has it.
@@ -94,7 +94,7 @@ def glow_shape(canvas, draw_fn, blur, strength=1.0):
     canvas.alpha_composite(g)
 
 
-def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
+def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False, hands=False):
     """The clown face, centred at (cx, cy), radius r (in canvas pixels). fire: flames for hair and no hat (Twisted Metal:
     Black's variant); wings: a winged helmet, no puffs and no hat (Valkyrie Profile 2's); ring: a dark rider's hood and a
     glowing gold ring above it, no puffs and no hat (The Third Age's)."""
@@ -172,6 +172,8 @@ def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
     dd = ImageDraw.Draw(canvas)
     nr = r * 0.19
     dd.ellipse([cx - nr * 0.55, cy + r * 0.04 - nr * 0.62, cx - nr * 0.15, cy + r * 0.04 - nr * 0.22], fill=(255, 220, 225, 200))
+    if hands:
+        waving_hands(canvas, cx, cy, r)
 
 
 def scanlines(img, step):
@@ -218,7 +220,7 @@ def icon(px):
 
 
 def wordmark(w, h, transparent, title='THE BOZOS', subtitle='PS2 RECOMPILATION  ·  BOUBOU666 & ARZAROTH', fire=False, title_size=0.33,
-             wings=False, ring=False, kabuto=False):
+             wings=False, ring=False, kabuto=False, hands=False):
     W, H = w * SS, h * SS
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0)) if transparent else background(W, H).convert('RGBA')
     if not transparent:
@@ -226,7 +228,9 @@ def wordmark(w, h, transparent, title='THE BOZOS', subtitle='PS2 RECOMPILATION  
     cr = H * 0.25
     helmet = fire or wings or ring or kabuto
     clown(img, H * 0.62, H * (0.64 if kabuto else 0.62 if helmet else 0.58), cr * (0.86 if kabuto else 0.92 if helmet else 1.0),
-          fire=fire, wings=wings, ring=ring, kabuto=kabuto)
+          fire=fire, wings=wings, ring=ring, kabuto=kabuto, hands=hands)
+    if hands:
+        viewfinder(img, H * 0.62 - H * 0.52, H * 0.07, H * 0.62 + H * 0.52, H * 0.95, H)
     ox, oy = int(H * 1.1), int(H * 0.10)
     tw, th = int(W - ox), int(H * 0.55)
     # The title as large as title_size allows, smaller when it would not fit the space right of the clown.
@@ -523,17 +527,73 @@ def icon_oni(px):
     return bg.resize((px, px), Image.LANCZOS)
 
 
+REC = (255, 70, 80)
+
+
+def waving_hands(canvas, cx, cy, r):
+    """EyeToy: Play's motion: two white gloves raised beside the head, waving, with motion arcs: the player seen moving."""
+    lw = max(2, int(r * 0.07))
+    for side in (-1, 1):
+        hx, hy, hr = cx + side * r * 1.55, cy - r * 0.55, r * 0.34
+        def glove(d, hx=hx, hy=hy, hr=hr, side=side):
+            d.line([(cx + side * r * 0.85, cy + r * 0.35), (hx, hy + hr * 0.6)], fill=INK + (255,), width=int(lw * 2.2))
+            d.ellipse([hx - hr, hy - hr, hx + hr, hy + hr], fill=INK + (255,))
+            for k in range(3):  # three fingers fanning up
+                fx = hx + (k - 1) * hr * 0.62
+                d.rounded_rectangle([fx - hr * 0.26, hy - hr * 1.75, fx + hr * 0.26, hy - hr * 0.2], radius=hr * 0.26,
+                                    fill=INK + (255,))
+            tx = hx - side * hr * 0.95  # the thumb, towards the head
+            d.rounded_rectangle([tx - hr * 0.5, hy - hr * 0.35, tx + hr * 0.5, hy + hr * 0.1], radius=hr * 0.24,
+                                fill=INK + (255,))
+        glow_shape(canvas, glove, r * 0.09, 0.7)
+        def arcs(dd, hx=hx, hy=hy, hr=hr, side=side):
+            for k, col in enumerate((CROSS, TRIANGLE)):
+                rr = hr * (1.9 + k * 0.55)
+                box = [hx - rr, hy - rr * 0.9 - hr * 0.6, hx + rr, hy + rr * 0.9 - hr * 0.6]
+                a0, a1 = (190, 245) if side < 0 else (295, 350)
+                dd.arc(box, a0, a1, fill=col + (255,), width=lw)
+        glow_shape(canvas, arcs, r * 0.06, 1.0)
+
+
+def viewfinder(canvas, x0, y0, x1, y1, scale):
+    """A camera's viewfinder: four corner brackets and a glowing red recording light (the camera is on)."""
+    lw = max(2, int(scale * 0.012))
+    arm = (x1 - x0) * 0.14
+    def brackets(d):
+        for (x, y, dx, dy) in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)):
+            d.line([(x, y + dy * arm), (x, y), (x + dx * arm, y)], fill=DIM + (255,), width=lw, joint='curve')
+    glow_shape(canvas, brackets, scale * 0.01, 0.6)
+    rr = (x1 - x0) * 0.035
+    rx, ry = x0 + arm * 0.75, y0 + arm * 0.75
+    def light(d):
+        d.ellipse([rx - rr, ry - rr, rx + rr, ry + rr], fill=REC + (255,))
+    glow_shape(canvas, light, rr * 1.2, 1.6)
+
+
+def icon_eyetoy(px):
+    """EyeToy: Play: the Bozos clown waving both hands in a camera's viewfinder, its red light on, on the team's PS2 blue."""
+    W = px * SS
+    bg = background(W, W).convert('RGBA')
+    bg.alpha_composite(towers(W * 0.4, W, W, W * 1.02, 9))
+    clown(bg, W / 2, W * 0.6, W * 0.2, hands=True)
+    viewfinder(bg, W * 0.08, W * 0.08, W * 0.92, W * 0.92, W)
+    bg = scanlines(bg, SS * 3)
+    mask = Image.new('L', (W, W), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, W - 1], radius=W * 0.18, fill=255)
+    bg.putalpha(mask)
+    return bg.resize((px, px), Image.LANCZOS)
+
+
 if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'eyetoy':
-    # EyeToy: Play's starting logo: the team clown with the game's name. Make it the game's own (a variant like the ones above:
-    # the clown plus a few generic shapes from the game, no game art) and rerun: python make_logo.py eyetoy
-    big = icon(1024)
+    # EyeToy: Play: the clown waving in a camera's viewfinder (generic shapes only, no game art).
+    big = icon_eyetoy(1024)
     big.save(os.path.join(OUT, 'eyetoy_icon_1024.png'))
-    icon(256).save(os.path.join(OUT, 'eyetoy_icon_256.png'))
+    icon_eyetoy(256).save(os.path.join(OUT, 'eyetoy_icon_256.png'))
     app = os.path.join(os.path.dirname(os.path.dirname(OUT)), 'runtime', 'app')
     os.makedirs(app, exist_ok=True)
     big.save(os.path.join(app, 'eyetoy.ico'), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    wordmark(2000, 600, False, title='EYETOY: PLAY', subtitle='NATIVE PC PORT  \u00b7  THE BOZOS',
-             title_size=0.26).save(os.path.join(OUT, 'eyetoy_banner.png'))
+    wordmark(2000, 600, False, title='EYETOY: PLAY', subtitle='NATIVE PC PORT  ·  THE BOZOS',
+             title_size=0.26, hands=True).save(os.path.join(OUT, 'eyetoy_banner.png'))
     print('eyetoy done')
     sys.exit(0)
 
