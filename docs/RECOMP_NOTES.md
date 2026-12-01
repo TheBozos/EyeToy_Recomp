@@ -148,8 +148,8 @@ model) or as a native server written for its protocol (`SOUND_FlushIOPCommand` 0
 
 - **Sound** (boot 4): `LIBSD`, `SDRDRV` and `MSTR61D` compiled to C++ (`tools/eyetoy_bozo_audio.py`: 62, 13 and 211
   functions, none rejected) run on the engine's native IRX host: "SDR driver version 4.0.1", "MultiStream V6.2 Thread
-  Load"; `SOUND_InitIOP` passes. MSTR61D imports `cdvdman` 10 (`sceCdSearchFile`), which the host does not provide
-  yet: not reached so far; if it is, it is a request for the engine's maintainers.
+  Load"; `SOUND_InitIOP` passes. MSTR61D imports `cdvdman` 10 (`sceCdSearchFile`): the engine's
+  native disc backend answers it (checked in BozoEngine 0.7.5's `compiled_libraries.cpp`).
 - **IOP reboot**: `sceSifRebootIop` resets the compiled-module host and clears every RPC server, so WADLINK's server
   is installed as the game loads `WADLINK.IRX` (`runtime/eyetoy_audio.cpp`'s module loader), as on the console.
 - **No camera** (boot 5, `runtime/eyetoy_camera.cpp`): `sceCamera::init` 0x158260 binds service `0x1394998 + index`
@@ -165,6 +165,39 @@ model) or as a native server written for its protocol (`SOUND_FlushIOPCommand` 0
   `DmaSync::DmaInterruptHandler` 0x125080 reaches a `break` at 0x125358 (its own check of the channel's state after
   the transfer). **This is where the native renderer starts**: the game's chains (`Renderer`, `DisplayList`,
   `DmaSync::KickDMA`) answered and drawn natively, as Amplitude's and TMB's renderers do.
+
+### Boots 9 to 15: the frame's chains, sound banks, the world loader, movies (2026-12-01/02)
+
+- **A frame's chains** (`runtime/eyetoy_render.cpp`). `DmaSync::KickDMA(vif1, gif)` 0x1253c0 starts two source chains
+  that draw in lockstep. Each chain is cut into steps by `end` tags; the quadword after a step's end tag holds
+  "Carry On" or "Finished" (written by `DmaSync::Continue` 0x125540 / `Terminate` 0x1254d0). On the console the
+  interrupt handler 0x125080 waits for both channels to stop, reads TADR + 0x10, restarts both at TADR + 0x20, and on
+  "Finished" sets `0x3c3f9d` (done) for `DmaSync::Sync` 0x125380. Natively `KickDMA` reads both chains into their
+  steps (the loading screen: 4 steps, about 2,200 VIF1 and 3,900 GIF quadwords), marks the frame done and ends the
+  host's frame (`bozo::port::frameEnd`). No DMA register is written and no interrupt is raised. The VIF1 chain carries
+  UNPACK and MSCAL batches for the game's VU1 programs; the GIF chain carries the GS state, the textures (IMAGE) and
+  the 2D. Drawing them natively is next. `EYETOY_TRACE_DMA=1`, `EYETOY_DUMP_DMA_FRAME=n` print them.
+- **Sound banks** (`runtime/eyetoy_audio.cpp`). The game names its sound files `wadlink0:..\data\...\Hub_SFX.MSB`:
+  on the console WADLINK.IRX's ioman device served them, and the engine's ioman only knows the disc's own files.
+  MSTR61D's `SOUND_GetFileInfo(id, name)` 0x584d4 (a linked function of the compiled module) is bound natively: a
+  `wadlink0:` name is looked up in DATA.WAD's index (its files start on sector boundaries) and answered as the
+  disc's sectors (0x628cc the first sector, 0x628d0 the size, 0x628d4 = 1: read by sector, 0x628d8 the id); a
+  `cdrom0:` name is the disc's own file. Read by sector, MSTR61D learns a read is done from cdvdman's callback,
+  which only its CD set-up (0x593f8, a command the game never sends) registers: the binding registers the module's
+  own notifier 0x4ef20 through its `sceCdCallback` import stub, as that set-up does. Without it the bank's stream
+  read its first 32 sectors and stopped, and `Sound::SampleBank::Load` (the world loader's thread) waited forever.
+- **Where the game is** (`runtime/eyetoy_trace.cpp`). `WorldManager::SwapWorld(id)` 0x13b470 and
+  `LoadWorldAsynchronously(id)` 0x13bb90 (static: the id in a0), `HubWorld::FadeToScreen` 0x2ed1f0 and the two
+  `PlayMovie`s print as they run, then run the game's own function. World ids (each World's `GetID()`): 1 Hub (the
+  main menu), 2 VideoMsg, 3 Loading, 4 Start, 8 KungFoo, 9 PlateSpinner, 10 MirrorTime, 12 KeepUps, 13 BeatFreak,
+  15 Boxing, 16 boogy, 17 GhostCatcher, 18 UFO, 19 RocketRumble, 20-35 the Playroom's effects, 36 Credits.
+  `EYETOY_TRACE_THREADS=n` lists the threads every n frames.
+- **Boot 14**: StartWorld loads and runs (`SwapWorld 4`), the memory-card check runs (no card: results -1, -4), and
+  `StartWorld::PlayMovie 0` starts the intro. Sony's sample movie player is linked into the game (`MovieStart`
+  0x31dba0, `MoviePlay` 0x31dcf0, `MovieQuit` 0x31ded0, `MovieEnd` 0x31dde0, `videoDecMain`...); its decoder writes the
+  IPU's command register (`_peepBit`). `rom0:ROMVER` cannot be opened (the game carries on).
+- **Movies** (`runtime/eyetoy_movie.cpp`): for now each movie ends at once (`MoviePlay` answers 0), nothing decoded,
+  no IPU touched. Decoding the PSS movies natively (FFmpeg, as Amplitude's `amp_ipu.cpp` does) is the movie stage.
 
 ## Stages
 
