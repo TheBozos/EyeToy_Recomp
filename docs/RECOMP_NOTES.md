@@ -76,7 +76,11 @@ expects, from a `CameraSource` interface:
 - `webcam`: Media Foundation on Windows (Linux later). Opened only when the game starts the stream, closed when it
   stops; the window shows when it is on; mirrored image, camera choice and resolution in the settings. Never opened
   by a headless or automated run.
-- Later, possibly: the original EyeToy read directly over USB (Windows has no driver for it; the user owns one).
+- Later, possibly: the original EyeToy read directly over USB by a PC driver (Windows has none for it; the user owns
+  one). Its bitstream would be decoded on the PC, natively, into the same frames: never fed to the game's IPU path.
+
+**No emulation** (the team's rule): no USB stack, no `OV519.IRX` or `USBD.IRX` run, no IPU model. Every camera call
+the game makes is answered natively at its own library's level.
 
 The microphone (video messages) follows the same pattern later.
 
@@ -101,6 +105,33 @@ Every file is reached from the root and ends inside the pack. Tree: `DATA/` with
 
 The game reaches it through `WADLINK.IRX` (`wadlink0:`; `WadHandler::PSSifLoadModule`, `FileSystemInitCD`,
 `cacheRead`): the port's native answer will be a `wadlink0:` device reading this index.
+
+## First boot (headless, 2026-12-01)
+
+`eyetoy-headless` (engine 0.7.5, no override): the game prints its banner and memory map (code `0x100000` 2.18 MB,
+heap `0x472780` 27.3 MB), reboots the IOP, loads four modules (`sio2man`, `mcman`, `mcserv`, `wadlink` through
+`PSSifLoadModule` 0x128cb0) and then binds RPC service **0x434301** (client `0x3d8470`) in a loop that never ends:
+`PSFileSystemInit+0x378`, 1,407 `sceSifBindRpc` calls in 600 fields. That service is WADLINK's.
+
+### WADLINK's protocol (`runtime/eyetoy_wad.cpp` answers it natively)
+
+Read from the game's own client functions (generated code, `build/bozo/eyetoy_gen/eyetoy_002.cpp`): `PSFileSystemInit`
+0x1296a0, `PSOpen` 0x129310, `PSRead` 0x128ff0, `PSSeek` 0x128e60, `PSGetFileSize` 0x128f60, `PSClose` 0x128dc0.
+Each calls RPC function 0 with the packet at `0x3d84c0` (its size in the first halfword) and a `0x4010`-byte reply at
+`0x3cc500`:
+
+| Command (+4) | Arguments | Result (reply +8) |
+|---|---|---|
+| 0 open | +8 mode (1), +0xc the path | a handle, or < 0 |
+| 2 close | +8 handle | 0 |
+| 4 read | +8 handle, +0xc bytes (at most `0x3fe0`) | bytes read; the bytes at reply +0xc (the game copies them out, `PSRead` keeps a `0x3fe0` cache at `0x3c4480`) |
+| 8 seek | +8 handle, +0xc offset, +0x10 whence | the new position |
+| 10 size | +8 handle | the file's size |
+| 12 set-up | +8 a word (`0x3c4420`), +0xc the pack's path | 0 |
+
+The other RPC clients in the game, for later: `sceCamera::send` 0x1583c0 and `sceCamera::sendBuffer` 0x158310 (the
+camera, OV519's `cam_dispatch`), `BindAudioDevice` 0x16c570 (the camera's microphone), `SOUND_FlushIOPCommand`
+0x172740 (the sound driver).
 
 ## Stages
 

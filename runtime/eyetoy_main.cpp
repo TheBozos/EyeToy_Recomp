@@ -68,6 +68,7 @@ int main(int argc, char **argv)
     bozo::host::FreeHost host(options);
     bozo::ee::Dispatcher d(host);
     eyetoy::setLibraries(&host.libraries());
+    eyetoy::installWad(host.libraries());
     d.setFunctions(eyetoy_function_table, eyetoy_function_count, eyetoy_resume_table, eyetoy_resume_count);
     bozo::port::Registry registry;
     eyetoy::install(d.runtime(), registry);
