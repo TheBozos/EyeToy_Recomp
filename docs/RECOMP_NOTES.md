@@ -22,8 +22,17 @@ work goes, so the next session can pick up cold.
   symbols run to `0x3b56c0`, the static constructors (`__sinit_*.cpp`) sit at `0x37d300`.. after the data.
 - First trial (bozo-recomp of engine 0.7.4, run on the ELF as it is): 11,495 functions, 619,537 instructions, 835
   untranslated (833 unknown words, `pdivuw`, `tlbr`) and 444 warnings. The data inside `main` is taken as code (576
-  "functions" from `0x365000` up, at odd addresses: the data's own labels). Next step: a prepare tool (like
-  Amplitude's `tools/amp_prepare.py`) that gives bozo-recomp only the code, from the FUNC symbols' extents.
+  "functions" from `0x365000` up, at odd addresses: the data's own labels).
+- **The fix, `tools/eyetoy_prepare.py`**: the linker's section symbols (`STT_SECTION` `.text`, `.vutext`, `.data`,
+  `.rodata`; their sizes are 0, their addresses are not) give the real layout, and `main` is replaced by five sections
+  over the same bytes: `.text` `0x100000-0x326880` (the last piece, `setalpha_asm`, ends at `0x326848`), `.vutext`
+  `0x326880-0x32d650`, `.data` (with `.vudata`, `.rodata`) `0x32d650-0x37d300`, `.text` `0x37d300-0x3b57d0` (the
+  static constructors `__sinit_*.cpp`, up to the `__static_init` table) and `.data` `0x3b57d0-0x3ba180`. The program
+  header is unchanged.
+- Recompiled from that (bozo-recomp of 0.7.4/0.7.5, the same tool): **7,767 functions** (7,754 from symbols, 13
+  carved: `_start`, `image32to16_asm`, `scaleimage_asm`, ...), 81 extra entries, 167 jump tables, 610,513 instructions,
+  **0 unknown words, 0 untranslated instructions, 0 warnings**, in half a second. 24 `jr` through a register the
+  analysis cannot follow (function pointers, answered at run time through the table).
 
 ## The camera (the hard part)
 
