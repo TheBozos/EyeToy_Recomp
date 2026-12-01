@@ -18,9 +18,11 @@ namespace eyetoy
     void setLibraries(bozo::libs::Libraries *libraries) { g_libraries = libraries; }
     bozo::libs::Libraries *libraries() { return g_libraries; }
 
-    void install(Runtime &, bozo::port::Registry &registry)
+    void install(Runtime &rt, bozo::port::Registry &registry)
     {
         installCamera(registry);
-        installRender(registry);
+        installRender(rt, registry);
+        installTrace(registry);
+        installMovie(rt, registry);
     }
 } // namespace eyetoy

@@ -3,6 +3,7 @@
 #include "bozo/libs/libraries.h"
 #include "bozo/port.h"
 #include <cstdint>
+#include <string>
 
 namespace eyetoy
 {
@@ -13,12 +14,20 @@ namespace eyetoy
     bozo::libs::Libraries *libraries();
     // WADLINK.IRX's RPC server: DATA.WAD's files from the disc (runtime/eyetoy_wad.cpp), installed as the game loads it.
     void installWad(bozo::libs::Libraries &libraries);
+    // A file of DATA.WAD ("wadlink0:..\data\...") as the disc's sectors: its first sector and its size.
+    bool locateWadFile(bozo::libs::Libraries &libraries, const std::string &path, uint32_t &lbn, uint32_t &bytes);
     // The IOP modules: LIBSD, SDRDRV and MSTR61D compiled from the disc, module loads (runtime/eyetoy_audio.cpp).
     void installAudio(bozo::libs::Libraries &libraries);
     // The camera at the game's video library (runtime/eyetoy_camera.cpp).
     void installCamera(bozo::port::Registry &registry);
     // The game's renderer, native (runtime/eyetoy_render.cpp).
-    void installRender(bozo::port::Registry &registry);
+    void installRender(Runtime &rt, bozo::port::Registry &registry);
+    // Where the game is: the worlds and the hub screens as they change (runtime/eyetoy_trace.cpp).
+    void installTrace(bozo::port::Registry &registry);
+    // The movies, at the game's movie API (runtime/eyetoy_movie.cpp).
+    void installMovie(Runtime &rt, bozo::port::Registry &registry);
+    // EYETOY_TRACE_THREADS=n: the threads every n frames (called at each frame's end).
+    void traceThreads(Runtime *rt, uint64_t frame);
     // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.
     void traceRpc(uint64_t frame);
 } // namespace eyetoy
