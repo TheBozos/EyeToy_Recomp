@@ -133,6 +133,17 @@ The other RPC clients in the game, for later: `sceCamera::send` 0x1583c0 and `sc
 camera, OV519's `cam_dispatch`), `BindAudioDevice` 0x16c570 (the camera's microphone), `SOUND_FlushIOPCommand`
 0x172740 (the sound driver).
 
+### Second boot: the sound driver
+
+With WADLINK answered, the set-up succeeds (6,743 files), the game initialises the pads (`scePadInit`, two ports),
+resets the GS, touches the DMA channels once (`IParticleSystemGFXEngine::Initialise`), loads 11 modules, then waits in
+`SOUND_InitIOP` (0x175530) binding RPC service **0x12345** (client `0x3ee780`; it retries forever). Only
+`MSTR61D.IRX` ("multi_streamer", 315 KB; imports sysmem, intrman, sifcmd, sifman, sysclib, thbase, thsemap, timrman,
+cdvdman) holds the constant (`ori ..., 0x2345` at file offset `0x7188`): the game's sound and streaming driver, with
+`LIBSD` and `SDRDRV` under it. Next: answer it natively, either compiled to C++ from the disc as Amplitude does its
+sound modules (BozoEngine `docs/native-irx.md`: a static translation running on native libsd and the mixer, no IOP
+model) or as a native server written for its protocol (`SOUND_FlushIOPCommand` 0x172740 is the EE side).
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
