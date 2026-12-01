@@ -68,7 +68,7 @@ int main(int argc, char **argv)
     bozo::host::FreeHost host(options);
     bozo::ee::Dispatcher d(host);
     eyetoy::setLibraries(&host.libraries());
-    eyetoy::installWad(host.libraries());
+    eyetoy::installAudio(host.libraries());
     d.setFunctions(eyetoy_function_table, eyetoy_function_count, eyetoy_resume_table, eyetoy_resume_count);
     bozo::port::Registry registry;
     eyetoy::install(d.runtime(), registry);
@@ -80,6 +80,7 @@ int main(int argc, char **argv)
     }
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
+        eyetoy::traceRpc(f);
         if (f % 60 == 0)
             std::printf("[eyetoy] frame=%llu pc=%x cycles=%llu\n", (unsigned long long)f, ctx->pc,
                         (unsigned long long)d.now());

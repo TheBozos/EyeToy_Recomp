@@ -80,12 +80,36 @@ target_link_libraries(eyetoy_game PUBLIC bozo_runtime_headers)
 target_include_directories(eyetoy_game PUBLIC ${eyetoy_gen})
 target_compile_options(eyetoy_game PRIVATE -O1 -w -ffp-contract=off)
 
-set(eyetoy_runtime_sources ${eyetoy_port_sources})
+# The IOP modules, statically compiled from the player's disc (tools/eyetoy_bozo_audio.py, docs/native-irx.md in
+# BozoEngine): Sony's LIBSD and SDRDRV, and MSTR61D (the game's sound and streaming driver).
+set(eyetoy_audio_gen ${CMAKE_BINARY_DIR}/eyetoy_audio_gen)
+set(eyetoy_audio_names LIBSD SDRDRV MSTR61D)
+set(eyetoy_audio_outputs ${eyetoy_audio_gen}/eyetoy_audio_modules.h)
+set(eyetoy_audio_inputs)
+set(eyetoy_audio_code)
+foreach(module ${eyetoy_audio_names})
+  string(TOLOWER "${module}" lower)
+  list(APPEND eyetoy_audio_outputs ${eyetoy_audio_gen}/${lower}_iop.cpp)
+  list(APPEND eyetoy_audio_code ${eyetoy_audio_gen}/${lower}_iop.cpp)
+  list(APPEND eyetoy_audio_inputs ${EYETOY_GAME_DIR}/MODULES/${module}.IRX)
+endforeach()
+add_custom_command(OUTPUT ${eyetoy_audio_outputs}
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/eyetoy_bozo_audio.py ${EYETOY_GAME_DIR} ${eyetoy_audio_gen} ${BOZO_ENGINE_DIR}
+  DEPENDS ${eyetoy_audio_inputs} ${CMAKE_SOURCE_DIR}/tools/eyetoy_bozo_audio.py
+          ${BOZO_ENGINE_DIR}/tools/native_irx/relocate.py ${BOZO_ENGINE_DIR}/tools/native_irx/recompile.py
+  COMMENT "Statically recompiling the IOP modules")
+add_custom_target(eyetoy_native_audio DEPENDS ${eyetoy_audio_outputs})
+add_library(eyetoy_audio_code OBJECT ${eyetoy_audio_code})
+target_link_libraries(eyetoy_audio_code PRIVATE bozo_runtime_headers)
+target_compile_options(eyetoy_audio_code PRIVATE -O1 -w)
+
+set(eyetoy_runtime_sources ${eyetoy_port_sources} $<TARGET_OBJECTS:eyetoy_audio_code>)
 list(FILTER eyetoy_runtime_sources EXCLUDE REGEX "eyetoy_main\\.cpp$")
 
 add_executable(eyetoy-headless runtime/eyetoy_main.cpp ${eyetoy_runtime_sources})
 target_link_libraries(eyetoy-headless PRIVATE eyetoy_game bozo_host)
-target_include_directories(eyetoy-headless PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+target_include_directories(eyetoy-headless PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_audio_gen})
+add_dependencies(eyetoy-headless eyetoy_native_audio)
 target_compile_definitions(eyetoy-headless PRIVATE EYETOY_DEFAULT_ELF="${eyetoy_image}" EYETOY_DEFAULT_ISO="${EYETOY_ISO}")
 if(MINGW)
   target_link_options(eyetoy-headless PRIVATE -static)

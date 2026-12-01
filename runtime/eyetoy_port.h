@@ -11,6 +11,10 @@ namespace eyetoy
     // The engine's libraries, for the port's handlers (set by the runner before install).
     void setLibraries(bozo::libs::Libraries *libraries);
     bozo::libs::Libraries *libraries();
-    // WADLINK.IRX's RPC server: DATA.WAD's files from the disc (runtime/eyetoy_wad.cpp).
+    // WADLINK.IRX's RPC server: DATA.WAD's files from the disc (runtime/eyetoy_wad.cpp), installed as the game loads it.
     void installWad(bozo::libs::Libraries &libraries);
+    // The IOP modules: LIBSD, SDRDRV and MSTR61D compiled from the disc, module loads (runtime/eyetoy_audio.cpp).
+    void installAudio(bozo::libs::Libraries &libraries);
+    // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.
+    void traceRpc(uint64_t frame);
 } // namespace eyetoy
