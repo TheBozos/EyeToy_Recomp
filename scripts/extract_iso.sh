@@ -12,4 +12,5 @@ echo "Extracted to $GAME_DIR"
 # The port is built against this disc's executable only.
 want=aeba6ae74e01512616f09358543472887563c6e9
 have=$(sha1sum "$ELF" | cut -d' ' -f1)
-[ "$have" = "$want" ] || echo "warning: $ELF SHA-1 is $have, expected $want (another disc version?)"
+[ "$have" = "$want" ] || { echo "error: $ELF SHA-1 is $have, expected $want (only the NTSC-U SCUS-97319 disc is supported)"; exit 1; }
+echo "SCUS_973.19 SHA-1 OK ($have)"
