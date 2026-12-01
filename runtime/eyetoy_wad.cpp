@@ -57,8 +57,18 @@ namespace eyetoy
                 p = p.substr(0, semi);
             for (char &c : p)
                 c = c == '\\' ? '/' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            while (!p.empty() && p.front() == '/')
-                p.erase(p.begin());
+            // The game names its files from its own folder: "..\data\LoadingWorld\loading_icon.etc" is DATA/LOADINGWORLD/...
+            for (;;)
+            {
+                if (!p.empty() && p.front() == '/')
+                    p.erase(p.begin());
+                else if (p.rfind("./", 0) == 0)
+                    p.erase(0, 2);
+                else if (p.rfind("../", 0) == 0)
+                    p.erase(0, 3);
+                else
+                    break;
+            }
             return p;
         }
 
