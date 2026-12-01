@@ -3,11 +3,7 @@ project(EyeToy_Recomp LANGUAGES CXX)
 
 # EyeToy: Play (NTSC-U, SCUS-97319) on BozoEngine: the game's EE code recompiled by bozo-recomp, every library and kernel
 # call answered natively by the engine's runtime. No PS2 hardware model.
-# The ELF comes from the player's own disc (scripts/extract_iso.sh puts it in game/).
-#
-# A SKELETON: it imports the engine and checks the ELF. The rest (the prepared image, the externals list, bozo-recomp's
-# translation, the port's runtime and the executables eyetoy-headless and eyetoy) is this port's own work: copy
-# it from a finished port (Onimusha_Recomp, Shinobido_WOTN_Recomp or Amplitude_Recomp) and rename.
+# The ELF comes from the player's own disc (scripts/extract_iso.sh puts it in game/). Laid out as Amplitude_Recomp's.
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -17,6 +13,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 set(EYETOY_GAME_DIR "${CMAKE_SOURCE_DIR}/game" CACHE PATH "User-owned extracted disc files")
+set(EYETOY_ISO "${CMAKE_SOURCE_DIR}/EyeToy - Play (USA).iso" CACHE FILEPATH "User-owned NTSC-U disc image")
 # BozoEngine: the release cmake/bozo_engine.json pins, fetched into BozoEngine/ (cmake/bozo_engine_fetch.cmake), unless
 # BOZO_ENGINE_DIR names another tree (development: a BozoEngine checkout).
 set(BOZO_ENGINE_DIR "" CACHE PATH "BozoEngine's source tree (default: the release cmake/bozo_engine.json pins, in BozoEngine/)")
@@ -25,12 +22,71 @@ if(NOT BOZO_ENGINE_DIR OR BOZO_ENGINE_DIR STREQUAL "${CMAKE_SOURCE_DIR}/BozoEngi
   set(BOZO_ENGINE_DIR "${bozo_engine_tree}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cmake/bozo_engine.json")
 endif()
-option(EYETOY_WINDOW "Build the SDL3 native game window (eyetoy) next to eyetoy-headless" ON)
+# The window build (eyetoy) comes once the game boots headless: off until then (no SDL3/ImGui fetch).
+option(EYETOY_WINDOW "Build the SDL3 native game window (eyetoy) next to eyetoy-headless" OFF)
 set(BOZO_APP ${EYETOY_WINDOW} CACHE BOOL "" FORCE)
 set(BOZO_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(BOZO_REQUIRE_FFMPEG OFF CACHE BOOL "The movies need native decoding (not wired up yet)")
 add_subdirectory("${BOZO_ENGINE_DIR}" BozoEngine)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(eyetoy_elf ${EYETOY_GAME_DIR}/SCUS_973.19)
 if(NOT EXISTS ${eyetoy_elf})
   message(FATAL_ERROR "${eyetoy_elf} not found: run scripts/extract_iso.sh <iso> first")
+endif()
+# eyetoy_prep: the lists made before translation; eyetoy_gen: bozo-recomp's output only (it removes any other eyetoy_*
+# file there).
+set(eyetoy_prep ${CMAKE_BINARY_DIR}/eyetoy_prep)
+set(eyetoy_gen ${CMAKE_BINARY_DIR}/eyetoy_gen)
+file(MAKE_DIRECTORY ${eyetoy_prep} ${eyetoy_gen})
+file(GLOB eyetoy_port_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/runtime/eyetoy_*.cpp)
+
+# The executable with its single section split into code, VU microcode and data (tools/eyetoy_prepare.py): the image
+# bozo-recomp translates and the runner loads. Its own symbols name every function: no symbol map.
+set(eyetoy_image ${eyetoy_prep}/eyetoy.elf)
+add_custom_command(OUTPUT ${eyetoy_image}
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/eyetoy_prepare.py ${eyetoy_elf} ${eyetoy_image}
+  DEPENDS ${eyetoy_elf} ${CMAKE_SOURCE_DIR}/tools/eyetoy_prepare.py
+  COMMENT "Preparing SCUS_973.19")
+
+# The externals list: library and kernel functions the engine answers become stubs; every address the port registers
+# (tools/eyetoy_overrides_list.py scans runtime/) becomes an override or a native site.
+set(eyetoy_externals ${eyetoy_prep}/eyetoy_externals.txt)
+add_custom_command(OUTPUT ${eyetoy_externals}
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/eyetoy_overrides_list.py ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_prep}/eyetoy_overrides.txt
+  COMMAND bozo-externals ${eyetoy_image} ${eyetoy_externals} --overrides ${eyetoy_prep}/eyetoy_overrides.txt
+  DEPENDS bozo-externals ${eyetoy_image} ${CMAKE_SOURCE_DIR}/tools/eyetoy_overrides_list.py ${eyetoy_port_sources}
+  COMMENT "Listing the externals of SCUS_973.19")
+
+set(eyetoy_chunks 32)
+set(eyetoy_sources ${eyetoy_gen}/eyetoy_functions.h ${eyetoy_gen}/eyetoy_table.cpp)
+math(EXPR eyetoy_last "${eyetoy_chunks} - 1")
+foreach(i RANGE ${eyetoy_last})
+  if(i LESS 10)
+    list(APPEND eyetoy_sources ${eyetoy_gen}/eyetoy_00${i}.cpp)
+  else()
+    list(APPEND eyetoy_sources ${eyetoy_gen}/eyetoy_0${i}.cpp)
+  endif()
+endforeach()
+add_custom_command(OUTPUT ${eyetoy_sources}
+  COMMAND bozo-recomp ${eyetoy_image} ${eyetoy_gen} --prefix eyetoy --files ${eyetoy_chunks} --no-comments
+          --externals ${eyetoy_externals} --report ${eyetoy_prep}/eyetoy_report.txt
+  DEPENDS bozo-recomp ${eyetoy_image} ${eyetoy_externals}
+  COMMENT "Recompiling SCUS_973.19")
+add_custom_target(eyetoy_generate DEPENDS ${eyetoy_sources})
+
+add_library(eyetoy_game STATIC ${eyetoy_sources})
+target_link_libraries(eyetoy_game PUBLIC bozo_runtime_headers)
+target_include_directories(eyetoy_game PUBLIC ${eyetoy_gen})
+target_compile_options(eyetoy_game PRIVATE -O1 -w -ffp-contract=off)
+
+set(eyetoy_runtime_sources ${eyetoy_port_sources})
+list(FILTER eyetoy_runtime_sources EXCLUDE REGEX "eyetoy_main\\.cpp$")
+
+add_executable(eyetoy-headless runtime/eyetoy_main.cpp ${eyetoy_runtime_sources})
+target_link_libraries(eyetoy-headless PRIVATE eyetoy_game bozo_host)
+target_include_directories(eyetoy-headless PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+target_compile_definitions(eyetoy-headless PRIVATE EYETOY_DEFAULT_ELF="${eyetoy_image}" EYETOY_DEFAULT_ISO="${EYETOY_ISO}")
+if(MINGW)
+  target_link_options(eyetoy-headless PRIVATE -static)
 endif()

@@ -1,0 +1,136 @@
+// EyeToy: Play on BozoEngine: the headless runner (eyetoy-headless).
+// It prints what is not native yet: the end reason, unknown device accesses by site, library calls by name
+// (EYETOY_CALL_STATS=1). Each stop is the next thing to name or answer. The window build (eyetoy) comes once the game
+// boots headless; no camera is opened by this runner, ever.
+#include "bozo/audio/wav.h"
+#include "bozo/ee/dispatcher.h"
+#include "bozo/host/free_host.h"
+#include "bozo/port.h"
+#include "eyetoy_functions.h"
+#include "eyetoy_port.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <string>
+#include <vector>
+
+int main(int argc, char **argv)
+{
+    bozo::host::FreeOptions options;
+    options.framePeriodCycles = 294912000 / 60; // NTSC (VMODE = NTSC in SYSTEM.CNF)
+    options.elf = EYETOY_DEFAULT_ELF;           // the prepared ELF (tools/eyetoy_prepare.py): its own symbols
+    options.iso = EYETOY_DEFAULT_ISO;
+    options.frames = 600;
+    options.printGameOutput = true;
+    options.advanceLibrariesWhileStalled = true;
+    options.gameTag = "SCUS-97319"; // a save state loads only into EyeToy: Play
+    std::string wav, dumpRam;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string a = argv[i];
+        if (a == "--frames" && i + 1 < argc)
+            options.frames = std::stoul(argv[++i]);
+        else if (a == "--pad-script" && i + 1 < argc)
+            options.padScript = argv[++i];
+        else if (a == "--card-dir" && i + 1 < argc)
+            options.cardDir = argv[++i];
+        else if (a == "--out" && i + 1 < argc)
+            options.out = argv[++i];
+        else if (a == "--elf" && i + 1 < argc)
+            options.elf = argv[++i];
+        else if (a == "--iso" && i + 1 < argc)
+            options.iso = argv[++i];
+        else if (a == "--wav" && i + 1 < argc)
+            wav = argv[++i];
+        else if (a == "--profile-io")
+            options.profileIo = true;
+        else if (a == "--quiet")
+            options.printGameOutput = false;
+        else if (a == "--dump-ram" && i + 1 < argc)
+            dumpRam = argv[++i];
+        else if (a == "--load-state" && i + 1 < argc)
+            options.loadState = argv[++i];
+        else if (a == "--save-state" && i + 1 < argc)
+            options.saveState = argv[++i];
+        else if (a == "--save-state-at" && i + 1 < argc)
+            options.saveStateFrame = std::stoul(argv[++i]);
+        else
+        {
+            std::fprintf(stderr, "Usage: eyetoy-headless [--frames N] [--elf FILE] [--iso FILE] [--card-dir DIR]\n"
+                                 "                       [--pad-script FILE] [--wav FILE] [--out FILE] [--profile-io] [--quiet]\n"
+                                 "                       [--dump-ram FILE] [--load-state FILE] [--save-state FILE --save-state-at N]\n");
+            return a == "--help" ? 0 : 2;
+        }
+    }
+    options.realTime = false;
+    bozo::host::FreeHost host(options);
+    bozo::ee::Dispatcher d(host);
+    eyetoy::setLibraries(&host.libraries());
+    d.setFunctions(eyetoy_function_table, eyetoy_function_count, eyetoy_resume_table, eyetoy_resume_count);
+    bozo::port::Registry registry;
+    eyetoy::install(d.runtime(), registry);
+    std::string error;
+    if (!host.setUp(d, eyetoy_external_table, eyetoy_external_count, &registry, error))
+    {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 2;
+    }
+    host.onFrame = [&](uint64_t f, const R5900Context *ctx)
+    {
+        if (f % 60 == 0)
+            std::printf("[eyetoy] frame=%llu pc=%x cycles=%llu\n", (unsigned long long)f, ctx->pc,
+                        (unsigned long long)d.now());
+    };
+    bozo::audio::WavWriter recording;
+    if (!wav.empty() && !recording.open(wav))
+    {
+        std::fprintf(stderr, "cannot open WAV %s\n", wav.c_str());
+        return 2;
+    }
+    host.onAudio = [&](uint64_t, const int16_t *pcm, size_t count)
+    {
+        if (recording.isOpen())
+            recording.write(pcm, count);
+    };
+    uint64_t frames = 0;
+    try
+    {
+        frames = host.run();
+    }
+    catch (const std::exception &e)
+    {
+        std::fprintf(stderr, "[eyetoy] native failure: %s\n", e.what());
+        return 1;
+    }
+    if (!dumpRam.empty())
+        if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
+        {
+            std::fwrite(d.runtime().memory.ram(), 1, 0x2000000u, f);
+            std::fclose(f);
+        }
+    std::printf("[eyetoy] frames=%llu end=%s\n", (unsigned long long)frames, host.endReason().c_str());
+    const auto &stats = host.stats();
+    std::printf("[eyetoy] compatibility: %llu register accesses, %llu unknown; %llu native VU0 calls\n",
+                (unsigned long long)stats.ioAccesses, (unsigned long long)stats.ioUnknown,
+                (unsigned long long)stats.vu0Calls);
+    std::printf("[eyetoy] calls: %llu kernel, %llu library, %llu port overrides\n", (unsigned long long)stats.kernelCalls,
+                (unsigned long long)stats.libraryCalls, (unsigned long long)stats.overrideCalls);
+    for (const auto &[name, count] : stats.unanswered)
+        std::printf("[eyetoy:unanswered] %10llu %s\n", (unsigned long long)count, name.c_str());
+    if (std::getenv("EYETOY_CALL_STATS"))
+    {
+        std::vector<std::pair<uint64_t, std::string>> byName;
+        for (const auto &[name, count] : stats.libraryByName)
+            byName.emplace_back(count, name);
+        std::sort(byName.rbegin(), byName.rend());
+        for (const auto &[count, name] : byName)
+            std::printf("[eyetoy:lib] %10llu %s\n", (unsigned long long)count, name.c_str());
+    }
+    for (const auto &[site, counts] : stats.ioSites)
+        std::printf("[eyetoy:io] pc=%08x address=%08x reads=%llu writes=%llu %s\n", site.first, site.second,
+                    (unsigned long long)counts[0], (unsigned long long)counts[1], host.functionAt(site.first).c_str());
+    recording.close();
+    return host.endReason().rfind("FAULT:", 0) == 0 ? 1 : 0;
+}
