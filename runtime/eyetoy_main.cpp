@@ -17,8 +17,12 @@
 #include "bozo/app/device_pad.h"
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/window.h"
+#include "bozo/render/renderer.h"
 #endif
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -150,6 +154,29 @@ int main(int argc, char **argv)
         return 2;
     }
 #ifdef EYETOY_WITH_WINDOW
+    // A hidden run (captures, tests) is reproducible: in lockstep (BozoEngine's WindowOptions::lockstep), the game
+    // holds after each frame until the window has presented it, and at each capture frame until it is captured. The
+    // previous frame a draw samples (Beat Freak's fade-in rings: docs/RECOMP_NOTES.md, "Render-to-texture") is then
+    // the game's previous frame, not whichever the window last presented, and a capture is that very frame's picture.
+    // EYETOY_NO_LOCKSTEP=1: as fast as the window comes round instead.
+    std::atomic<uint64_t> presented{0}, captured{0};
+    std::vector<uint64_t> holdAt;
+    const bool lockstep = windowOptions.hidden && !std::getenv("EYETOY_NO_LOCKSTEP");
+    if (lockstep)
+    {
+        holdAt = windowOptions.captureFrames;
+        std::sort(holdAt.begin(), holdAt.end());
+        windowOptions.lockstep = true;
+        windowOptions.vsync = false;
+        windowOptions.onPresented = [&presented](uint64_t publishes) { presented.store(publishes, std::memory_order_release); };
+        windowOptions.onCaptured = [&captured](uint64_t frames) { captured.store(frames, std::memory_order_release); };
+    }
+    const auto hold = [](const std::atomic<uint64_t> &counter, uint64_t until)
+    {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (counter.load(std::memory_order_acquire) < until && std::chrono::steady_clock::now() < limit)
+            std::this_thread::yield();
+    };
     bozo::app::FramePacer pacer;
     pacer.setPaced(playing && !std::getenv("EYETOY_UNPACED"));
     bozo::app::DevicePad devices;
@@ -162,6 +189,12 @@ int main(int argc, char **argv)
 #ifdef EYETOY_WITH_WINDOW
         if (playing)
             pacer.frameEnd();
+        if (lockstep)
+        {
+            hold(presented, bozo::render::Renderer::instance().publishes());
+            if (std::binary_search(holdAt.begin(), holdAt.end(), f + 1)) // f + 1: the frames ended
+                hold(captured, f + 1);
+        }
 #endif
         eyetoy::traceRpc(f);
         if (f % 60 == 0)

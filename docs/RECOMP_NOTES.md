@@ -276,9 +276,7 @@ blend is kept, as the game's sprites drawn that way show. TEST's NOTEQUAL agains
 The Z buffer is Z32 (ZBUF PSM 0): the 3D's Z runs to 2^32, so the renderer's depth range follows ZBUF's format. CT24
 uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: every program start in the hub and Beat Freak is
 answered; the hub's 3D (the EyeToy Play logo, the mascot, the buttons, the medallions) and Beat Freak's models draw. Not
-yet: the skinning pass (681, seen in some scenes), the medallions' reflective pass, render-to-texture (draws into a
-frame buffer that is not shown, learnt as the last primitive's FRAME of each frame, are left out, and so are draws
-sampling such a target). `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
+yet: the skinning pass (681, seen in some scenes), the medallions' reflective pass. Render-to-texture: below. `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
 portraits decode right); `EYETOY_TRACE_TEX=<frame>` lists that frame's triangles by TEX0, CLAMP, ALPHA and PRIM.
 CLAMP's REGION_CLAMP is the renderer's `uvBounds`.
 
@@ -291,12 +289,33 @@ transparent blended layer (PRIM 0x4c, alpha about 10%). The shards look like the
 PC's depth buffer (the game's Z is 32-bit) and the reflection pass not being textured. The console's own picture of
 these screens is needed to settle it.
 
+### Render-to-texture: the previous frame (2026-12-02)
+
+`EYETOY_TRACE_TARGETS=1` lists, per frame, the primitives drawn into a frame buffer that is not shown and those whose
+texture lies in another frame buffer, and any local-to-local GS copy (TRXDIR 1 / 2). On the hub walk into Beat Freak:
+no copies, no draws into a buffer that is never shown. The game double-buffers its fields (FBP 0 and 0x8c0, 640 x 224
+x 32 bits each) and draws each frame into the one not shown. One effect reads the other: during Beat Freak's fade-in
+(about 13 frames), 576 triangles (PRIM 0x5c: STQ, blended by As) sample the other buffer as a 1024 x 256 CT24 texture
+(TBW 10). Those are four rings that grow out of the four speakers; each vertex's U/V is its own position plus half a
+pixel, and the outer ones (alpha 0xfe) are shifted 10 pixels. That makes a refracting shockwave over the previous
+picture. The previous frame is BozoEngine's previous presentation (`Material::kPreviousFrame`, `fromFrame`), with U/V
+over the 640 x 224 field. No GS memory is modelled for it. The rule in `runtime/eyetoy_gs.cpp`: a primitive whose TBP
+is a shown buffer other than its own FRAME samples the previous frame. A buffer that was drawn into before it was first
+shown (the first frames, or a loaded state) is a screen, not a target. `EYETOY_PREVIOUS_FRAME=0` leaves those draws out
+so the two can be compared. Over the grey test camera the rings show as dark edges, because the fading picture brightens
+from frame to frame. A console picture is still needed to compare against.
+
+So that the previous frame is the game's own, a hidden run (`eyetoy --hidden`) is in lockstep (BozoEngine's
+`WindowOptions::lockstep`, as in TTA's port): the game holds after each frame until the window has presented it, and at
+each capture frame until it is captured. Two runs from the same state now capture identical pictures. The whole hub walk
+(3,400 frames) still takes about 70 s. `EYETOY_NO_LOCKSTEP=1` runs as fast as the window comes round instead.
+
 ## The window build: sound and controls (2026-12-02)
 
 `eyetoy` plays in real time (BozoEngine's FramePacer holds each game frame to the field rate), sends the mixer's output
 (the compiled sound driver's, 48 kHz stereo) to the PC's audio device, and reads the PC's keyboard and gamepads
 (`bozo::app::DevicePad`, BozoEngine's input.ini) as the PS2's pad, unless a pad script is given. `--mute` keeps it
-silent; `--hidden` (captures, tests) is always muted and unpaced. A headless recording (`--wav`) of the hub walk into Beat
+silent; `--hidden` (captures, tests) is always muted, and runs unpaced but in lockstep with its window (above). A headless recording (`--wav`) of the hub walk into Beat
 Freak: the hub's sound effects come in short bursts, and Beat Freak's music plays (about 7,000 RMS); the hub is otherwise
 silent (whether it has background music to stream is to be checked). The menus are made for the camera: with a pad the
 game's own pad support moves through them (the hub walk's CROSS presses).

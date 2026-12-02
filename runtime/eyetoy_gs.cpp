@@ -339,20 +339,39 @@ namespace eyetoy::gs
             v.x = g.x;
             v.y = g.y;
             v.z = g.z;
-            v.u = t ? g.u / float(t->width) : g.u;
-            v.v = t ? g.v / float(t->height) : g.v;
+            if (g_batch.material.fromFrame) // the previous frame: u, v in its GS pixels, over the picture
+            {
+                v.u = g.u / g_screenWidth;
+                v.v = g.v / g_screenHeight;
+            }
+            else
+            {
+                v.u = t ? g.u / float(t->width) : g.u;
+                v.v = t ? g.v / float(t->height) : g.v;
+            }
             v.rgba = g_batch.fixAlpha >= 0 ? (g.rgba & 0x00FFFFFFu) | (uint32_t(g_batch.fixAlpha) << 24) : g.rgba;
             v.fog = g.fog;
             v.q = 1.0f;
             g_batch.vertices.push_back(v);
         }
 
-        // Render-to-texture is not drawn yet: the frame buffers shown (the last primitive's FRAME of each frame: the
-        // game ends its frames with the 2D over the screen) are learnt; a primitive drawn into another buffer is left
-        // out (its target remembered), and so is one whose texture lies in such a target (it would sample nothing).
+        // Render-to-texture. The frame buffers shown are learnt (the last primitive's FRAME of each frame: the game
+        // ends its frames with the 2D over the screen); the game double-buffers, so there are two (blocks 0 and 0x8c0)
+        // and each frame is drawn into the one not shown. A primitive whose texture is the other shown buffer samples
+        // the previous frame (Beat Freak's fade-in draws a mesh over it): the renderer's previous presentation
+        // (Material::kPreviousFrame), no copy of the GS's memory. A primitive drawn into a buffer that is never shown
+        // is left out (its target remembered), and so is one whose texture lies in such a target: none of the game's
+        // pictures seen so far does either.
         std::vector<uint32_t> g_screenFbps, g_targetFbps; // FRAME's FBP in blocks
         uint32_t g_lastFbp = 0;
         uint64_t g_targetDraws = 0;
+        // EYETOY_TRACE_TARGETS=1: per frame, the draws into other buffers and the draws sampling them (study).
+        std::map<std::tuple<int, uint64_t, uint64_t, uint64_t, uint64_t>, uint64_t> g_targetTrace;
+        // EYETOY_PREVIOUS_FRAME=0: primitives sampling the previous frame are left out (comparison).
+        const bool g_noPreviousFrame = [] { const char *v = std::getenv("EYETOY_PREVIOUS_FRAME"); return v && *v == '0'; }();
+        bool traceTargets() { static const bool on = std::getenv("EYETOY_TRACE_TARGETS") != nullptr; return on; }
+
+        bool isScreen(uint32_t fbp) { return std::find(g_screenFbps.begin(), g_screenFbps.end(), fbp) != g_screenFbps.end(); }
 
         bool inTarget(uint32_t tbp)
         {
@@ -372,11 +391,19 @@ namespace eyetoy::gs
                 if (std::find(g_targetFbps.begin(), g_targetFbps.end(), fbp) == g_targetFbps.end())
                     g_targetFbps.push_back(fbp);
                 ++g_targetDraws;
+                if (traceTargets())
+                    ++g_targetTrace[{0, c.frame, (attrs >> 4) & 1 ? c.tex0 : 0, c.alpha, attrs & 0x7FF}];
                 return;
             }
-            if (((attrs >> 4) & 1) && inTarget(static_cast<uint32_t>(c.tex0 & 0x3FFF)))
+            const uint32_t tbp = static_cast<uint32_t>(c.tex0 & 0x3FFF);
+            const bool previousFrame = ((attrs >> 4) & 1) && tbp != fbp && isScreen(tbp);
+            if (previousFrame && g_noPreviousFrame)
+                return;
+            if (((attrs >> 4) & 1) && !previousFrame && inTarget(tbp))
             {
                 ++g_targetDraws;
+                if (traceTargets())
+                    ++g_targetTrace[{1, c.frame, c.tex0, c.alpha, attrs & 0x7FF}];
                 return;
             }
             if (type == 0 || type == 7) // points: none of the game's visible pictures (counted)
@@ -390,13 +417,21 @@ namespace eyetoy::gs
             if (traceTex && g_frame == traceTex && type >= 3 && type <= 5)
                 ++g_texTrace[{c.tex0, c.clamp, c.alpha, attrs}];
             const bool textured = (attrs >> 4) & 1;
-            std::shared_ptr<const Texture> tex = textured ? texture(c.tex0) : nullptr;
+            std::shared_ptr<const Texture> tex = textured && !previousFrame ? texture(c.tex0) : nullptr;
             const uint64_t key = (attrs & 0x7F8) ^ (c.tex0 * 31) ^ (c.alpha * 131) ^ (c.test * 1031) ^ (c.clamp * 7) ^
-                                 (c.tex1 * 3) ^ (uint64_t(type == 1 || type == 2) << 63) ^ (tex ? tex->version << 40 : 0);
+                                 (c.tex1 * 3) ^ (uint64_t(type == 1 || type == 2) << 63) ^ (tex ? tex->version << 40 : 0) ^
+                                 (uint64_t(previousFrame) << 62);
             if (key != g_batch.key || tex != g_batch.texture)
             {
                 flush();
                 g_batch.material = material(c, attrs);
+                if (previousFrame)
+                {
+                    g_batch.material.fromFrame = 1;
+                    g_batch.material.source = Material::kPreviousFrame;
+                    g_batch.material.uvBounds[0] = g_batch.material.uvBounds[1] = 0.0f;
+                    g_batch.material.uvBounds[2] = g_batch.material.uvBounds[3] = 0.0f;
+                }
                 g_batch.fixAlpha = g_fixAlpha;
                 g_batch.texture = tex;
                 g_batch.key = key;
@@ -565,7 +600,14 @@ namespace eyetoy::gs
             case 0x50: g_s.bitbltbuf = d; break;
             case 0x51: g_s.trxpos = d; break;
             case 0x52: g_s.trxreg = d; break;
-            case 0x53: if ((d & 3) == 0) imageStart(); else g_image.active = false; break;
+            case 0x53:
+                if (traceTargets() && (d & 3) != 0)
+                    std::printf("[eyetoy:target] frame %llu: TRXDIR %llu BITBLTBUF %llx TRXPOS %llx TRXREG %llx%c",
+                                static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(d & 3),
+                                static_cast<unsigned long long>(g_s.bitbltbuf), static_cast<unsigned long long>(g_s.trxpos),
+                                static_cast<unsigned long long>(g_s.trxreg), 10);
+                if ((d & 3) == 0) imageStart(); else g_image.active = false;
+                break;
             default: break;
             }
         }
@@ -683,8 +725,19 @@ namespace eyetoy::gs
                         static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)),
                         static_cast<unsigned long long>(std::get<3>(k)), static_cast<unsigned long long>(n), 10);
         g_texTrace.clear();
-        if (std::find(g_screenFbps.begin(), g_screenFbps.end(), g_lastFbp) == g_screenFbps.end() && g_screenFbps.size() < 4)
+        for (const auto &[k, n] : g_targetTrace)
+            std::printf("[eyetoy:target] frame %llu: %s FRAME %llx TEX0 %llx ALPHA %llx PRIM %llx: %llu%c",
+                        static_cast<unsigned long long>(g_frame), std::get<0>(k) ? "samples" : "draws into",
+                        static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)),
+                        static_cast<unsigned long long>(std::get<3>(k)), static_cast<unsigned long long>(std::get<4>(k)),
+                        static_cast<unsigned long long>(n), 10);
+        g_targetTrace.clear();
+        if (!isScreen(g_lastFbp) && g_screenFbps.size() < 4)
+        {
             g_screenFbps.push_back(g_lastFbp);
+            // a buffer drawn into before it was first shown (the first frames) is a screen, not a target
+            g_targetFbps.erase(std::remove(g_targetFbps.begin(), g_targetFbps.end(), g_lastFbp), g_targetFbps.end());
+        }
         const uint64_t sc = g_s.ctx[0].scissor;
         const float w = float(((sc >> 16) & 0x7FF) + 1), h = float(((sc >> 48) & 0x7FF) + 1);
         if (w >= 256.0f && w <= 1024.0f && h >= 200.0f && h <= 1024.0f)
