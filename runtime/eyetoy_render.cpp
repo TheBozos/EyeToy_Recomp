@@ -13,6 +13,7 @@
 // written to a DMA register and no interrupt is raised. The steps are what the native renderer draws from (next).
 #include "eyetoy_port.h"
 #include "eyetoy_gs.h"
+#include "eyetoy_vu1.h"
 #include "bozo/render/renderer.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
@@ -173,49 +174,6 @@ namespace eyetoy
                         path.c_str());
         }
 
-        // A step's VIF1 codes (the chain's tags' upper halves and payloads, as the channel sends them with TTE): DIRECT
-        // payloads are GIF packets (PATH2) for the translator; UNPACK, MPG and MSCAL feed VU1's programs, answered
-        // natively per program (next); the rest set VIF's own registers.
-        struct VifCounts
-        {
-            uint64_t directs = 0, programs = 0, unpacks = 0;
-        } g_vif;
-
-        void vifStream(const std::vector<uint8_t> &stream)
-        {
-            const size_t words = stream.size() / 4;
-            auto word = [&](size_t i) { uint32_t w; std::memcpy(&w, stream.data() + i * 4, 4); return w; };
-            size_t i = 0;
-            while (i < words)
-            {
-                const uint32_t code = word(i++);
-                const uint32_t cmd = (code >> 24) & 0x7F, imm = code & 0xFFFF, num = (code >> 16) & 0xFF;
-                if (cmd >= 0x60) // UNPACK
-                {
-                    const uint32_t vn = (cmd >> 2) & 3, vl = cmd & 3, n = num ? num : 256;
-                    i += ((32u >> vl) * (vn + 1) * n + 31) / 32;
-                    ++g_vif.unpacks;
-                }
-                else if (cmd == 0x4A) // MPG
-                    i += size_t(num ? num : 256) * 2;
-                else if (cmd == 0x50 || cmd == 0x51) // DIRECT / DIRECTHL: GIF packets on the next quadword
-                {
-                    i = (i + 3) / 4 * 4;
-                    const size_t qwords = imm ? imm : 65536;
-                    const size_t bytes = std::min(qwords * 16, stream.size() - std::min(stream.size(), i * 4));
-                    eyetoy::gs::packets(stream.data() + i * 4, bytes);
-                    i += qwords * 4;
-                    ++g_vif.directs;
-                }
-                else if (cmd == 0x20) // STMASK
-                    i += 1;
-                else if (cmd == 0x30 || cmd == 0x31) // STROW / STCOL
-                    i += 4;
-                else if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17) // MSCAL / MSCALF / MSCNT
-                    ++g_vif.programs;
-            }
-        }
-
         // A frame drawn natively: step by step, the GIF chain's packets (PATH3: the uploads) then VIF1's.
         void drawFrame(const Chain &gifChain, const Chain &vifChain)
         {
@@ -244,7 +202,7 @@ namespace eyetoy
                         for (uint32_t q = 0; q < p.quadwords; ++q)
                             buffer.insert(buffer.end(), at(p.address + q * 16), at(p.address + q * 16) + 16);
                     }
-                    vifStream(buffer);
+                    eyetoy::vu1::stream(buffer.data(), buffer.size());
                 }
             }
             eyetoy::gs::endFrame();
@@ -269,6 +227,7 @@ namespace eyetoy
             if (!v.error && !g.error)
                 drawFrame(v, g);
             eyetoy::gs::report(g_frames);
+            eyetoy::vu1::report(g_frames);
             if (v.error || g.error || v.steps.size() != g.steps.size())
                 std::fprintf(stderr, "[eyetoy:dma] frame %llu: VIF1 %08x (%s), GIF %08x (%s), %zu / %zu steps\n",
                              static_cast<unsigned long long>(g_frames), vif, v.error ? v.error : "ok", gif,
