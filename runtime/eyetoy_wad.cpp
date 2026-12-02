@@ -264,6 +264,17 @@ namespace eyetoy
         return true;
     }
 
+    bool readWadFile(bozo::libs::Libraries &libraries, const std::string &path, std::vector<uint8_t> &out)
+    {
+        if (!load(libraries))
+            return false;
+        const auto it = g_wad.files.find(normalise(path));
+        if (it == g_wad.files.end())
+            return false;
+        out.resize(it->second.size);
+        return it->second.size == 0 || readPack(libraries, it->second.offset, it->second.size, out.data());
+    }
+
     void installWad(bozo::libs::Libraries &libraries)
     {
         libraries.sif.servers[kService] = serve;

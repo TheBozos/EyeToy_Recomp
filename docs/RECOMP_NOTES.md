@@ -196,8 +196,8 @@ model) or as a native server written for its protocol (`SOUND_FlushIOPCommand` 0
   `StartWorld::PlayMovie 0` starts the intro. Sony's sample movie player is linked into the game (`MovieStart`
   0x31dba0, `MoviePlay` 0x31dcf0, `MovieQuit` 0x31ded0, `MovieEnd` 0x31dde0, `videoDecMain`...); its decoder writes the
   IPU's command register (`_peepBit`). `rom0:ROMVER` cannot be opened (the game carries on).
-- **Movies** (`runtime/eyetoy_movie.cpp`): for now each movie ends at once (`MoviePlay` answers 0), nothing decoded,
-  no IPU touched. Decoding the PSS movies natively (FFmpeg, as Amplitude's `amp_ipu.cpp` does) is the movie stage.
+- **Movies** (`runtime/eyetoy_movie.cpp`): at first each movie ended at once (`MoviePlay` answering 0); they are
+  decoded natively now (see "Movies, native").
   The intro plays `host0:..\data\MovieWorld\movies\HOWNTSC1.PSS` then `SPNTSC1.PSS`.
 - **Boots 15-16**: after the intro StartWorld waits, whatever the pad does: EyeToy: Play's menus are driven by the
   camera, and with no camera the game stays on its `CameraUnpluggedScreen`.
@@ -319,6 +319,20 @@ Activating a button spawns particles: `CParticlePacket::Update` 0x313790 runs VU
 `CParticleManager::Update` uploads every frame through VIF0 (from .vutext 0x329c68, 84 pairs). It is answered natively
 (runtime/eyetoy_render.cpp, `vu0Particles`): with f the quadword at 144, for 16 particles out2 = A * f + B (48, 16 ->
 112), out1 = out2 * f + C + D (0, 64 -> 96), and out3 = E + F (80, 32 -> 128); then vf1-vf31 = quadwords 96-126.
+
+## Movies, native (2026-12-02)
+
+The movies are disc files (`MOVIES\HOWNTSC1.PSS`, `SPNTSC1.PSS`, `HOWNTSC2.PSS`, `SPNTSC2.PSS`); the game names them by
+its development path (`host0:..\data\MovieWorld\movies\X.PSS`). Its player (Sony's sample, linked in) decodes with
+libmpeg's `sceMpegGetPictureRAW8` (raw macroblocks from the IPU) and converts them with VU1 programs of its own;
+BozoEngine's native libmpeg answers `sceMpegGetPicture` (RGB), not that path (`EYETOY_MOVIES=player` shows the player
+reaching libmpeg's `_peepBit` and the IPU). So the movies are answered at the game's movie API
+(`runtime/eyetoy_movie.cpp`): `MovieStart` reads the PSS from the disc image, takes its MPEG-2 video and its first audio
+substream out of the program stream (private stream 1: `ff a1 00 NN`, then Sony's `SShd` header: format 0x10 the SPU's
+ADPCM, 48000 Hz, 1 channel, and `SSbd`); each `MoviePlay` is a field, a new picture (FFmpeg's mpeg2video, BT.601 to RGBA)
+every second one, drawn full screen; the sound is decoded from the ADPCM and mixed into the fields' sound
+(`mixMovieSound`, from the runner's audio callback). The intro is 3,448 pictures (115 s) with as long a sound. Start or
+Cross skips (`MovieQuit`). `EYETOY_MOVIES=skip` ends each movie at once (the hub-walk pad scripts assume it).
 
 ## Stages
 

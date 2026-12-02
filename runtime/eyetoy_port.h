@@ -4,6 +4,7 @@
 #include "bozo/port.h"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace eyetoy
 {
@@ -15,6 +16,8 @@ namespace eyetoy
     // WADLINK.IRX's RPC server: DATA.WAD's files from the disc (runtime/eyetoy_wad.cpp), installed as the game loads it.
     void installWad(bozo::libs::Libraries &libraries);
     // A file of DATA.WAD ("wadlink0:..\data\...") as the disc's sectors: its first sector and its size.
+    // A whole file of DATA.WAD (a name as the game gives it), read from the disc.
+    bool readWadFile(bozo::libs::Libraries &libraries, const std::string &path, std::vector<uint8_t> &out);
     bool locateWadFile(bozo::libs::Libraries &libraries, const std::string &path, uint32_t &lbn, uint32_t &bytes);
     // The IOP modules: LIBSD, SDRDRV and MSTR61D compiled from the disc, module loads (runtime/eyetoy_audio.cpp).
     void installAudio(bozo::libs::Libraries &libraries);
@@ -28,6 +31,8 @@ namespace eyetoy
     void installTrace(bozo::port::Registry &registry);
     // The movies, at the game's movie API (runtime/eyetoy_movie.cpp).
     void installMovie(Runtime &rt, bozo::port::Registry &registry);
+    // The playing movie's sound added into a field's stereo samples (the runner's audio callback).
+    void mixMovieSound(int16_t *pcm, size_t frames);
     // EYETOY_TRACE_THREADS=n: the threads every n frames (called at each frame's end).
     void traceThreads(Runtime *rt, uint64_t frame);
     // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.

@@ -158,8 +158,12 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "cannot open WAV %s\n", wav.c_str());
         return 2;
     }
-    host.onAudio = [&](uint64_t, const int16_t *pcm, size_t count)
+    std::vector<int16_t> mixed;
+    host.onAudio = [&](uint64_t, const int16_t *samples, size_t count)
     {
+        mixed.assign(samples, samples + count * 2);
+        eyetoy::mixMovieSound(mixed.data(), count); // a movie's sound, while one plays
+        const int16_t *pcm = mixed.data();
         if (recording.isOpen())
             recording.write(pcm, count);
 #ifdef EYETOY_WITH_WINDOW

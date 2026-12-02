@@ -41,6 +41,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | The main menu: the logo and its mascot in 3D | Choosing a character |
 | ![Choosing a difficulty](docs/screenshots/difficulty_select.png) | ![Beat Freak's countdown, its speakers in 3D](docs/screenshots/beatfreak_countdown.png) |
 | Choosing a difficulty | Beat Freak's countdown, its speakers in 3D |
+| ![The intro movie, decoded natively](docs/screenshots/intro_movie.png) | |
+| The intro movie, decoded natively | |
 
 | Milestone | |
 |---|:---:|
@@ -54,7 +56,7 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
 | Drawing: the 3D (VU1's programs answered natively): models, the logo, the mascot | ✅ |
 | Drawing: particles, skinned models, the remaining effects | 🔧 |
-| Movies (the intro, the hub's): decoded natively | ⏳ |
+| Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
