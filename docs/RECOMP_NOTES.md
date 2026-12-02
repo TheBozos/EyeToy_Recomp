@@ -263,7 +263,7 @@ memory dumps).
 | lit mesh (0, 150 pairs) | 0 / 2 / 4 (batch at 0 / 256 / 512) | header .y = the vertices' quadwords; quadword 1 the game's GIF tag (PACKED ST RGBAQ NOP XYZ2, a strip); per vertex ST, colour, normal, position; projects (800-803), lights (normal matrix 804-806, lights 808-811, ambient 812), kicks | `litMesh`: the same values, the tag and vertices to the GIF translator; a triangle reaching behind the eye gets ADC |
 | back-face cull (302, 230 pairs) | 302 / 305 / 308 | sets ADC on the strip triangles facing away from the eye (774); its last pair is patched by a one-pair upload "b 6" into the lit mesh, which then draws the batch | `cull` (the geometric test: its vi9 / vi10 signs are left by other programs) then `litMesh` |
 | clip pass (149: 154 pairs in the hub, 254 in the mini-games) | 149 / 151 / 153 | ADC on triangles outside the frustum; the 254-pair form clips crossing triangles with a routine at 425 that kicks them; patched into the lit mesh the same way | `litMesh` (the GPU clips) |
-| skinning (681) | 681 / 683 / 685 | blends each vertex by four matrices with its weights, normalises the normal, writes back into VU memory (no kick) | not yet |
+| skinning (681, 154 pairs) | 681 / 683 / 685 | blends each vertex by four bone matrices with its weights, normalises the normal, writes both back; its end is patched "b 6" into the lit mesh, which draws the batch | `skin` then `litMesh` (below) |
 | end of frame (0, 129 pairs, uploaded after the 3D; BASE 0, OFFSET 384) | 1 / 14 | 1: the nine quadwords unpacked at TOP, the first stored at 128 and 512; 14: kicks the two quadwords at TOP + 256 (a GIF packet) as they are | the same stores; `kick` (XGKICK as data: the packet's tags to EOP) |
 | the cull image again, 532 pairs higher | 834 / 837 / 840 | the same code on the same batches; its relocated end is patched into a drawing program not seen yet (the medallions' reflective pass) | as the cull (the medallions' edges look noisy: their reflection coordinates are not computed yet) |
 
@@ -276,7 +276,7 @@ blend is kept, as the game's sprites drawn that way show. TEST's NOTEQUAL agains
 The Z buffer is Z32 (ZBUF PSM 0): the 3D's Z runs to 2^32, so the renderer's depth range follows ZBUF's format. CT24
 uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: every program start in the hub and Beat Freak is
 answered; the hub's 3D (the EyeToy Play logo, the mascot, the buttons, the medallions) and Beat Freak's models draw. Not
-yet: the skinning pass (681, seen in some scenes), the medallions' reflective pass. Render-to-texture: below. `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
+yet: the medallions' reflective pass. Render-to-texture and the skinning pass: below. `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
 portraits decode right); `EYETOY_TRACE_TEX=<frame>` lists that frame's triangles by TEX0, CLAMP, ALPHA and PRIM.
 CLAMP's REGION_CLAMP is the renderer's `uvBounds`.
 
@@ -309,6 +309,27 @@ So that the previous frame is the game's own, a hidden run (`eyetoy --hidden`) i
 `WindowOptions::lockstep`, as in TTA's port): the game holds after each frame until the window has presented it, and at
 each capture frame until it is captured. Two runs from the same state now capture identical pictures. The whole hub walk
 (3,400 frames) still takes about 70 s. `EYETOY_NO_LOCKSTEP=1` runs as fast as the window comes round instead.
+
+### The skinning pass: Beat Freak's dancers (2026-12-02)
+
+Found with `EYETOY_TRACE_VU1=1` over the hub walk run on into Beat Freak's song (frames 3,500 to 5,700). The program
+starts about 880 times a frame and draws nothing until it is answered: only the dancers' rigid pieces (goggles,
+discs) were on screen. Each batch is the lit mesh's layout (50 vertices of ST, colour, normal, position, every four
+quadwords) plus 50 quadwords of weights at 256 - header.x. The bones are 16 matrices of four columns (x, y, z,
+translation), uploaded each frame to 960-1023 before the batches.
+
+The bones a vertex blends are packed into its normal. The microcode moves the low 16 bits of the normal's four words
+into vi9 / vi8 / vi7 / vi6 with MTIR and loads a matrix from each. The game stored the matrix addresses in the floats'
+lowest mantissa bits (a normal's x ends in 0x3fc: bone 1020), and the weights select among them (mostly 1, 0, 0, 0).
+Per vertex: B = sum of w[e] x M[address e]; the position becomes B (p, 1), the normal B (n, 0) times ERLENG's 1 / length;
+x, y, z are written back (the position's w keeps its flags), then "b 6" into the lit mesh draws the batch.
+`skin()` in `runtime/eyetoy_vu1.cpp` does the same and then `litMesh`. A zero weight skips its bone, because the VU's
+0 x anything is 0 and an unused address may hold anything. The study disassembler had printed MTIR (lower special 0x3c)
+as a NOP, which is why the bones' source was missed at first.
+
+Also seen on the same walk, after the song (frames 6,000 to 6,600, the results and the way back): entries 149 / 152 /
+155 of the cull image's upload, not answered yet. A save state loaded at frame 3,200 stalls at 3,431 in
+`SOUND_EndCommand` (the sound side does not resume from the state); runs from boot do not.
 
 ## The window build: sound and controls (2026-12-02)
 

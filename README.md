@@ -41,8 +41,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | The main menu: the logo and its mascot in 3D | Choosing a character |
 | ![Choosing a difficulty](docs/screenshots/difficulty_select.png) | ![Beat Freak's countdown, its speakers in 3D](docs/screenshots/beatfreak_countdown.png) |
 | Choosing a difficulty | Beat Freak's countdown, its speakers in 3D |
-| ![The intro movie, decoded natively](docs/screenshots/intro_movie.png) | |
-| The intro movie, decoded natively | |
+| ![The intro movie, decoded natively](docs/screenshots/intro_movie.png) | ![Beat Freak: the dancers, skinned natively](docs/screenshots/beatfreak_dancers.png) |
+| The intro movie, decoded natively | Beat Freak: the dancers, skinned natively |
 
 | Milestone | |
 |---|:---:|
@@ -56,7 +56,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
 | Drawing: the 3D (VU1's programs answered natively): models, the logo, the mascot | ✅ |
 | Drawing: render-to-texture (Beat Freak's fade-in shockwave over the previous frame), reproducible hidden-window captures | ✅ |
-| Drawing: particles, skinned models, the remaining effects | 🔧 |
+| Drawing: skinned models (Beat Freak's dancers: VU1's skinning answered natively) | ✅ |
+| Drawing: particles, the remaining effects | 🔧 |
 | Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart | ✅ |

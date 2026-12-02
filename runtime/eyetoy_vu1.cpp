@@ -272,6 +272,56 @@ namespace eyetoy::vu1
             }
         }
 
+        // The skinning pass (the image uploaded at pair 681, 154 pairs; entries 681 / 683 / 685 take the batch at 0 / 256
+        // / 512; Beat Freak's dancer). Its end, pair 832, is "b 6" into the lit mesh, which then draws the same batch
+        // (776.w). The batch is the lit mesh's (quadword 0: .x the weights' count, .y the vertices' quadwords), plus one
+        // quadword of four weights per vertex at 256 - .x. The bones are 4 x 4 matrices (columns: x, y, z, the
+        // translation), uploaded as a palette (960-1023 for the dancer). Which four a vertex blends is in its normal: the
+        // microcode takes each of the normal's words' low 16 bits as a matrix's address (MTIR vi9 / vi8 / vi7 / vi6 from
+        // its x / y / z / w), as the game packed them into the float's lowest bits. Per vertex, as the microcode computes
+        // it: B = w.x M[n.x] + w.y M[n.y] + w.z M[n.z] + w.w M[n.w]; the position becomes B (p, 1) and the normal B (n, 0)
+        // made unit length (ERLENG). Only x, y, z are written back: the position's w keeps its flags.
+        // Offsets: the normal at 778.x, the position at 778.z, every 779.z quadwords.
+        void skin(uint32_t batch)
+        {
+            const uint32_t normalAt = word(778)[0], positionAt = word(778)[2], stride = std::max(word(779)[2], 1u);
+            const uint32_t weights = word(batch)[0] & 0x3FF, qwords = word(batch)[1];
+            const uint32_t n = std::min<uint32_t>({qwords / stride, weights, 256});
+            const uint32_t weightAt = batch + 256 - weights;
+            for (uint32_t k = 0; k < n; ++k)
+            {
+                float *normal = vec(batch + normalAt + k * stride), *pos = vec(batch + positionAt + k * stride);
+                const float *w = vec(weightAt + k);
+                const uint32_t *bones = word(batch + normalAt + k * stride);
+                float B[16] = {};
+                for (int e = 0; e < 4; ++e)
+                {
+                    if (w[e] == 0.0f) // (the VU's 0 x anything is 0; an unused bone's address may hold anything)
+                        continue;
+                    const uint32_t at = bones[e] & 0xFFFF;
+                    for (int r = 0; r < 4; ++r)
+                    {
+                        const float *m = vec(at + r);
+                        for (int c = 0; c < 4; ++c)
+                            B[r * 4 + c] = clampF(B[r * 4 + c] + clampF(w[e] * m[c]));
+                    }
+                }
+                float nn[3], pp[3];
+                for (int c = 0; c < 3; ++c)
+                {
+                    nn[c] = clampF(B[c] * normal[0] + B[4 + c] * normal[1] + B[8 + c] * normal[2]);
+                    pp[c] = clampF(B[c] * pos[0] + B[4 + c] * pos[1] + B[8 + c] * pos[2] + B[12 + c]);
+                }
+                const float length = std::sqrt(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+                const float inverse = length > 0.0f ? 1.0f / length : 0.0f;
+                for (int c = 0; c < 3; ++c)
+                {
+                    normal[c] = nn[c] * inverse;
+                    pos[c] = pp[c];
+                }
+            }
+        }
+
         // XGKICK as data: the GIF packet at a quadword of VU1's memory (its tags to the one with EOP, wrapping at 1024
         // quadwords) to the GIF translator.
         void kick(uint32_t at)
@@ -299,7 +349,7 @@ namespace eyetoy::vu1
         uint64_t g_frameEndImage = 0;
 
         // The images answered so far: a hash of the upload and the program's entry.
-        uint64_t g_litMeshImage = 0, g_cullImage = 0, g_clipImage = 0;
+        uint64_t g_litMeshImage = 0, g_cullImage = 0, g_clipImage = 0, g_skinImage = 0;
 
         uint64_t hashWords(const uint32_t *w, uint32_t n)
         {
@@ -336,6 +386,11 @@ namespace eyetoy::vu1
                 ((g_micro[300] == 0x100c0000u && g_micro[310] == 0x082c0308u) ||
                  (g_micro[300] == 0x100d0000u && g_micro[310] == 0x082d0308u)))
                 g_clipImage = hash;
+            // The skinning pass (681, 154 pairs): pair 681 "b 688", 682 "iaddiu vi12, vi0, 0", 687 "ilw.w vi12,
+            // 776(vi0)", 705 "mtir vi9, vf14x" (the first bone's address from the normal).
+            if (at == 681 && pairs >= 152 && g_micro[1362] == 0x40000006u && g_micro[1364] == 0x100c0000u &&
+                g_micro[1374] == 0x082c0308u && g_micro[1410] == 0x800973fcu)
+                g_skinImage = hash;
         }
 
         void start(uint32_t pair)
@@ -371,6 +426,12 @@ namespace eyetoy::vu1
             {
                 const uint32_t batch = ((pair >= 834 ? pair - 834 : pair - 302) / 3) * 256;
                 cull(batch);
+                done = litMesh(batch);
+            }
+            if (image && image == g_skinImage && (pair == 681 || pair == 683 || pair == 685))
+            {
+                const uint32_t batch = (pair - 681) / 2 * 256;
+                skin(batch);
                 done = litMesh(batch);
             }
             if (image && image == g_clipImage && (pair == 149 || pair == 151 || pair == 153))
