@@ -419,12 +419,13 @@ namespace eyetoy::vu1
                 done = true;
             }
             // The passes before the lit mesh go on into it (their last pair: an upload "b 6"), on the same batch.
-            // The cull image is also uploaded 532 pairs higher (entries 834 / 837 / 840, the same batches): the same
-            // answer (its relocated end is patched the same way into a drawing program).
-            if (image && image == g_cullImage &&
-                (pair == 302 || pair == 305 || pair == 308 || pair == 834 || pair == 837 || pair == 840))
+            // The cull image is also uploaded 532 pairs higher (entries 834 / 837 / 840, the same batches) and, after
+            // Beat Freak's song (the results, the way back to the hub), 153 pairs lower (149 / 152 / 155, its end at 376
+            // patched "b 6" the same way): the same answer.
+            const uint32_t cullBase = pair >= 834 ? 834 : pair >= 302 ? 302 : 149;
+            if (image && image == g_cullImage && pair >= cullBase && pair <= cullBase + 6 && (pair - cullBase) % 3 == 0)
             {
-                const uint32_t batch = ((pair >= 834 ? pair - 834 : pair - 302) / 3) * 256;
+                const uint32_t batch = ((pair - cullBase) / 3) * 256;
                 cull(batch);
                 done = litMesh(batch);
             }

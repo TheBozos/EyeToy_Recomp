@@ -265,6 +265,7 @@ memory dumps).
 | clip pass (149: 154 pairs in the hub, 254 in the mini-games) | 149 / 151 / 153 | ADC on triangles outside the frustum; the 254-pair form clips crossing triangles with a routine at 425 that kicks them; patched into the lit mesh the same way | `litMesh` (the GPU clips) |
 | skinning (681, 154 pairs) | 681 / 683 / 685 | blends each vertex by four bone matrices with its weights, normalises the normal, writes both back; its end is patched "b 6" into the lit mesh, which draws the batch | `skin` then `litMesh` (below) |
 | end of frame (0, 129 pairs, uploaded after the 3D; BASE 0, OFFSET 384) | 1 / 14 | 1: the nine quadwords unpacked at TOP, the first stored at 128 and 512; 14: kicks the two quadwords at TOP + 256 (a GIF packet) as they are | the same stores; `kick` (XGKICK as data: the packet's tags to EOP) |
+| the cull image again, 153 pairs lower (after Beat Freak's song) | 149 / 152 / 155 | the same code, its end (376) patched "b 6" into the lit mesh | `cull` then `litMesh` |
 | the cull image again, 532 pairs higher | 834 / 837 / 840 | the same code on the same batches; its relocated end is patched into a drawing program not seen yet (the medallions' reflective pass) | as the cull (the medallions' edges look noisy: their reflection coordinates are not computed yet) |
 
 **The VIF fill (the fix that brought most of the 3D):** the game writes its vertices' colours with STCYCL CL 0, WL 1
@@ -327,8 +328,11 @@ x, y, z are written back (the position's w keeps its flags), then "b 6" into the
 0 x anything is 0 and an unused address may hold anything. The study disassembler had printed MTIR (lower special 0x3c)
 as a NOP, which is why the bones' source was missed at first.
 
-Also seen on the same walk, after the song (frames 6,000 to 6,600, the results and the way back): entries 149 / 152 /
-155 of the cull image's upload, not answered yet. A save state loaded at frame 3,200 stalls at 3,431 in
+Also seen on the same walk, after the song (frames 6,000 to 6,600, the score screen and the way back): entries 149 /
+152 / 155 of the cull image's upload. It is the back-face cull again, uploaded 153 pairs lower, its end (376) patched
+"b 6" into the lit mesh: the same answer (cull, then `litMesh`). The score screen's 3D room (the DJ booth) now draws
+behind its panel, where there was only the background colour. With it, every program start on the walk from boot to
+the hub after Beat Freak is answered. A save state loaded at frame 3,200 stalls at 3,431 in
 `SOUND_EndCommand` (the sound side does not resume from the state); runs from boot do not.
 
 ## The window build: sound and controls (2026-12-02)
