@@ -43,8 +43,10 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Choosing a difficulty | Beat Freak's countdown, its speakers in 3D |
 | ![The intro movie, decoded natively](docs/screenshots/intro_movie.png) | ![Beat Freak: the dancers, skinned natively](docs/screenshots/beatfreak_dancers.png) |
 | The intro movie, decoded natively | Beat Freak: the dancers, skinned natively |
-| ![Kung Foo: round 1, the pagodas and the ninjas](docs/screenshots/kungfoo_round1.png) | |
-| Kung Foo: round 1 | |
+| ![Kung Foo: round 1, the pagodas and the ninjas](docs/screenshots/kungfoo_round1.png) | ![Wishi Washi: the test camera's picture wiped clean](docs/screenshots/wishiwashi_wipe.png) |
+| Kung Foo: round 1 | Wishi Washi: wiping with the simulated camera |
+| ![Soccer Craze: the ball between the buildings](docs/screenshots/soccercraze_ball.png) | |
+| Soccer Craze: the ball in play | |
 
 | Milestone | |
 |---|:---:|
@@ -54,7 +56,7 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | The game's files read natively from `DATA.WAD` on your disc (WADLINK's protocol answered) | ✅ |
 | Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc: effects and the mini-games' music play | ✅ |
 | Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
-| Mini-games reached and drawn so far: Beat Freak, Kung Foo (scripted walks in `tools/pads`) | 🔧 |
+| Mini-games reached and drawn so far: Beat Freak, Kung Foo, Wishi Washi, Soccer Craze (scripted walks in `tools/pads`) | 🔧 |
 | The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
 | Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
 | Drawing: the 3D (VU1's programs answered natively): models, the logo, the mascot | ✅ |

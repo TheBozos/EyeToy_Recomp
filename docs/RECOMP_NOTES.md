@@ -360,6 +360,14 @@ waves over them (`EYETOY_CAMERA_WAVE=218,26,2050-2700` with `to_start.txt`) and 
 README's hub, character and difficulty screenshots are re-captured. Both walks (Beat Freak to 6,700 frames, Kung Foo to
 6,700) answer every program start.
 
+### Wishi Washi and Soccer Craze: no new programs (2026-12-03)
+
+Two more walks, each the hub walk with more RIGHT presses at the game list: `tools/pads/wishiwashi_walk.txt` (two) and
+`tools/pads/soccercraze_walk.txt` (three). Neither game needed a new VU1 answer: the recogniser above answers every
+program start in both (Soccer Craze checked to 6,000 frames). In Wishi Washi the test camera's motion
+(`EYETOY_CAMERA_WAVE=160,120,3300-4200`) wipes the soap away and shows the camera picture under it, and the cleaned
+percentage rises. Soccer Craze draws its street, the ball, the HUD and the score screen.
+
 ## The window build: sound and controls (2026-12-02)
 
 `eyetoy` plays in real time (BozoEngine's FramePacer holds each game frame to the field rate), sends the mixer's output
