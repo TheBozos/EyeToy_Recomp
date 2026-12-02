@@ -58,6 +58,7 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Drawing: particles, skinned models, the remaining effects | 🔧 |
 | Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
+| Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
 | The camera: a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |

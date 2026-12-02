@@ -12,6 +12,7 @@
 #include "eyetoy_functions.h"
 #include "eyetoy_port.h"
 #ifdef EYETOY_WITH_WINDOW
+#include "bozo/app/app.h"
 #include "bozo/app/audio_device.h"
 #include "bozo/app/device_pad.h"
 #include "bozo/app/frame_pacer.h"
@@ -27,6 +28,10 @@
 
 int main(int argc, char **argv)
 {
+#ifdef EYETOY_WITH_WINDOW
+    // The port as a PC game: its user folder (%APPDATA%\EyeToy_Recomp: the memory cards, input.ini, video.ini).
+    bozo::app::setIdentity({"EyeToy: Play", "EyeToy_Recomp", "", "SCUS_973.19"});
+#endif
     bozo::host::FreeOptions options;
     options.framePeriodCycles = 294912000 / 60; // NTSC (VMODE = NTSC in SYSTEM.CNF)
     options.elf = EYETOY_DEFAULT_ELF;           // the prepared ELF (tools/eyetoy_prepare.py): its own symbols
@@ -120,6 +125,17 @@ int main(int argc, char **argv)
     const bool playing = false;
 #endif
     options.realTime = playing;
+#ifdef EYETOY_WITH_WINDOW
+    // The memory cards of a played game live in the user folder, so the profiles and the progress outlive the session.
+    // Scripted and hidden runs keep fresh cards in memory unless given --card-dir, so a test never touches the player's
+    // saves; EYETOY_MEMORY_CARDS=1 keeps them in memory for a played game too.
+    if (playing && options.padScript.empty() && options.cardDir.empty() && !std::getenv("EYETOY_MEMORY_CARDS") &&
+        !bozo::app::userDirectory().empty())
+    {
+        options.cardDir = bozo::app::userDirectory().string();
+        std::printf("[eyetoy] memory cards in %s%c", options.cardDir.c_str(), 10);
+    }
+#endif
     bozo::host::FreeHost host(options);
     bozo::ee::Dispatcher d(host);
     eyetoy::setLibraries(&host.libraries());

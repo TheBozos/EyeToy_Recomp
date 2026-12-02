@@ -334,6 +334,15 @@ every second one, drawn full screen; the sound is decoded from the ADPCM and mix
 (`mixMovieSound`, from the runner's audio callback). The intro is 3,448 pictures (115 s) with as long a sound. Start or
 Cross skips (`MovieQuit`). `EYETOY_MOVIES=skip` ends each movie at once (the hub-walk pad scripts assume it).
 
+## Memory cards on disk (2026-12-02)
+
+The window build names its user folder (`bozo::app::setIdentity`: %APPDATA%\EyeToy_Recomp, also for input.ini and
+video.ini) and keeps a played game's memory cards there (BozoEngine's card folder: `mc0/BASCUS-97319G/` holds the
+progress file, `icon.sys` and the 3D icon `cube.ico`). Scripted, hidden and headless runs keep fresh cards in memory
+unless given `--card-dir`, so a test never touches the player's saves; `EYETOY_MEMORY_CARDS=1` keeps a played game's in
+memory too. Checked headless: a first run's hub walk creates the progress file (OpenFile -4, then MCS_CREATE_FILE); a
+second run with the same folder opens it (OpenFile 2) and loads it (MCS_FILE_LOAD).
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
