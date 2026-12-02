@@ -282,10 +282,14 @@ sampling such a target). `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's d
 portraits decode right); `EYETOY_TRACE_TEX=<frame>` lists that frame's triangles by TEX0, CLAMP, ALPHA and PRIM.
 CLAMP's REGION_CLAMP is the renderer's `uvBounds`.
 
-Open: the medallions' rims and sides (character and difficulty selection) look noisy. They are untextured blended
-strips (PRIM 0x4c, about 3,200 triangles a medallion), so the noise is in their vertex colours: those come from the
-masked CL 0 fill (ROW for some components, the rest write-protected), and what the protected components hold there is
-the next thing to check (the medallions' colour data, ROW / COL, the mask).
+Open: the medallions (character and difficulty selection) show triangular shards. What is known
+(`EYETOY_DUMP_BATCH=<frame>:<file>` dumps VU1's memory at a frame's first PRIM 0x4c batch): their colours are fine (the
+masked CL 0 fill is ROW everywhere: mask 0x55555555), their lighting constants are sane, and the cull's sign is not the
+cause (EYETOY_CULL_FLIP changes nothing). Each medallion is drawn twice over the same mesh: an opaque untextured layer
+(PRIM 0x0c, the camera texture's TEX0 set, ALPHA Cs * FIX: probably a reflection of the camera picture) and an almost
+transparent blended layer (PRIM 0x4c, alpha about 10%). The shards look like the two coincident layers fighting in the
+PC's depth buffer (the game's Z is 32-bit) and the reflection pass not being textured. The console's own picture of
+these screens is needed to settle it.
 
 ## Stages
 

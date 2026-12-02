@@ -33,6 +33,7 @@ namespace eyetoy::vu1
         uint64_t g_imageOf[2048] = {}; // the upload each pair came from (a hash of its words)
         uint32_t g_tpc = 0;            // where an MSCNT goes on (the program's end, as answered)
         bool g_shownRefused = false;
+        uint64_t g_frameCount = 0; // the frames reported (EYETOY_DUMP_BATCH)
         int64_t g_zMin = INT64_MAX, g_zMax = INT64_MIN; // the lit mesh's Z this frame (EYETOY_TRACE_VU1)
 
         struct Start
@@ -179,6 +180,22 @@ namespace eyetoy::vu1
                 }
                 return false;
             }
+            // EYETOY_DUMP_BATCH=<frame>:<file>: VU1's data memory as the first PRIM 0x4c batch of that frame starts
+            // (study: the medallions' strips).
+            static const char *dumpBatch = std::getenv("EYETOY_DUMP_BATCH");
+            if (dumpBatch && g_frameCount == std::strtoull(dumpBatch, nullptr, 0) && ((tag[0] >> 47) & 0x7FF) == 0x4c)
+                if (const char *path = std::strchr(dumpBatch, ':'))
+                {
+                    static bool done = false;
+                    if (!done)
+                        if (FILE *f = std::fopen(path + 1, "wb"))
+                        {
+                            std::fwrite(&batch, 4, 1, f);
+                            std::fwrite(g_mem, 1, 16384, f);
+                            std::fclose(f);
+                            done = true;
+                        }
+                }
             const float *M = vec(800), *N = vec(804), *L = vec(808), *ambient = vec(812);
             std::vector<uint8_t> packet(16 + size_t(count) * 64);
             float w1 = 1.0f, w2 = 1.0f; // the two vertices before: a strip's triangle is its last three
@@ -422,6 +439,7 @@ namespace eyetoy::vu1
 
     void report(uint64_t frame)
     {
+        g_frameCount = frame + 1; // the frame now starting
         // EYETOY_DUMP_VU1=<frame>:<folder>: VU1's code and data memories at that frame's end, for study.
         static const char *dump = std::getenv("EYETOY_DUMP_VU1");
         if (dump && std::strtoull(dump, nullptr, 0) == frame)
