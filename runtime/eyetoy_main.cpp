@@ -1,13 +1,19 @@
-// EyeToy: Play on BozoEngine: the headless runner (eyetoy-headless).
+// EyeToy: Play on BozoEngine: the headless runner (eyetoy-headless) and the window build (eyetoy).
 // It prints what is not native yet: the end reason, unknown device accesses by site, library calls by name
-// (EYETOY_CALL_STATS=1). Each stop is the next thing to name or answer. The window build (eyetoy) comes once the game
-// boots headless; no camera is opened by this runner, ever.
+// (EYETOY_CALL_STATS=1). Each stop is the next thing to name or answer. No camera is opened by this runner, ever (the
+// camera sources: runtime/eyetoy_camera.cpp). The window build plays no sound yet.
+//
+// eyetoy --hidden: no window is shown; the game renders offscreen and EYETOY_CAPTURE_FRAMES=<n>[,<first>:<last>:<step>]
+// writes the picture at those game frames as frame_<n>.png into EYETOY_CAPTURE_DIR (play tests, README screenshots).
 #include "bozo/audio/wav.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/free_host.h"
 #include "bozo/port.h"
 #include "eyetoy_functions.h"
 #include "eyetoy_port.h"
+#ifdef EYETOY_WITH_WINDOW
+#include "bozo/app/window.h"
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +33,27 @@ int main(int argc, char **argv)
     options.advanceLibrariesWhileStalled = true;
     options.gameTag = "SCUS-97319"; // a save state loads only into EyeToy: Play
     std::string wav, dumpRam;
+#ifdef EYETOY_WITH_WINDOW
+    bozo::app::WindowOptions windowOptions;
+    windowOptions.title = "EyeToy: Play - BozoEngine";
+    windowOptions.width = 960;
+    windowOptions.height = 720;
+    if (const char *e = std::getenv("EYETOY_CAPTURE_FRAMES"))
+        for (const char *p = e; p && *p;)
+        {
+            unsigned long long first, last, step;
+            if (std::sscanf(p, "%llu:%llu:%llu", &first, &last, &step) == 3 && step > 0)
+                for (unsigned long long f = first; f <= last; f += step)
+                    windowOptions.captureFrames.push_back(f);
+            else if (std::sscanf(p, "%llu", &first) == 1)
+                windowOptions.captureFrames.push_back(first);
+            p = std::strchr(p, ',');
+            if (p)
+                ++p;
+        }
+    if (const char *e = std::getenv("EYETOY_CAPTURE_DIR"))
+        windowOptions.captureDir = e;
+#endif
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -56,6 +83,13 @@ int main(int argc, char **argv)
             options.saveState = argv[++i];
         else if (a == "--save-state-at" && i + 1 < argc)
             options.saveStateFrame = std::stoul(argv[++i]);
+#ifdef EYETOY_WITH_WINDOW
+        else if (a == "--hidden") // no visible window: the game renders offscreen (captures still work)
+        {
+            windowOptions.hidden = true;
+            windowOptions.captureScene = true;
+        }
+#endif
         else
         {
             std::fprintf(stderr, "Usage: eyetoy-headless [--frames N] [--elf FILE] [--iso FILE] [--card-dir DIR]\n"
@@ -97,15 +131,31 @@ int main(int argc, char **argv)
             recording.write(pcm, count);
     };
     uint64_t frames = 0;
-    try
+    auto run = [&]() -> int
     {
-        frames = host.run();
-    }
-    catch (const std::exception &e)
-    {
-        std::fprintf(stderr, "[eyetoy] native failure: %s\n", e.what());
-        return 1;
-    }
+        try
+        {
+            frames = host.run();
+        }
+        catch (const std::exception &e)
+        {
+            std::fprintf(stderr, "[eyetoy] native failure: %s\n", e.what());
+            return 1;
+        }
+        return 0;
+    };
+#ifdef EYETOY_WITH_WINDOW
+    windowOptions.quitAfterFrames = options.frames;
+    bozo::app::Game game;
+    game.run = run;
+    game.stop = [&] { host.requestStop(); };
+    game.framesEnded = [&] { return host.framesEnded(); };
+    if (const int r = bozo::app::runWindow(windowOptions, game, nullptr); r != 0)
+        return r;
+#else
+    if (const int r = run(); r != 0)
+        return r;
+#endif
     if (!dumpRam.empty())
         if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
         {

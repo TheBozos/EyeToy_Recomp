@@ -226,6 +226,30 @@ two movies, `LoadWorldAsynchronously 1`, `SwapWorld 1 (HubWorld)`: **the main me
 creates its save files on the engine's fresh in-memory card, `HubWorld::FadeToScreen 0` opens the hub, then the presses
 walk screens 1, 11, 22, 12 and 15 and start a mini-game (`SwapWorld 13 (BeatFreak)`). 3,600 frames, no fault.
 
+## Drawing (the native renderer, 2026-12-02)
+
+The user's choice: the game's display lists are read as data. Each GIF primitive and its GS register state becomes a
+draw of BozoEngine's renderer, textures come from the game's own uploads, and each VU1 microprogram gets a native C++
+answer that reads the game's batch data. No VU1 interpreter, no rasteriser, nothing drawn into a copy of the GS's memory.
+
+- **The two chains.** `DmaSync::KickDMA(a0, a1)`: a0 is the GIF channel's chain (PATH3: texture uploads, among them the
+  camera's 320 x 240 CT32 picture at 0x2d20), a1 VIF1's (VIF codes in the tags' upper halves, sent with TTE: DIRECT
+  payloads are GIF packets, PATH2; UNPACK / MPG / MSCAL feed VU1's programs). `drawFrame` takes them step by step, the
+  uploads first. The hub frame: about 520 sprites (text from a 4-bit font sheet, icons) and a few textured strips; a
+  Beat Freak frame: about 700 VU1 program starts and thousands of primitives.
+- **The translator** (`runtime/eyetoy_gs.cpp`): PACKED / REGLIST / IMAGE tags; PRIM, RGBAQ, ST, UV, XYZ(F)2/3, TEX0,
+  TEX1, CLAMP, ALPHA, TEST, XYOFFSET, SCISSOR, TEXA, FOGCOL; sprites, triangles, strips, fans and lines in batches of
+  one material and texture. ALPHA's common equations map to the renderer's blends, TEST's GEQUAL / GREATER to its alpha
+  test. Points are counted, not drawn.
+- **Textures**: the uploads are kept in the GS's memory arrangement (`runtime/eyetoy_gs_layout.h`, Amplitude's tables)
+  only to decode them: the game's swizzled textures are T8 / T4 data uploaded as CT32, their palettes in the same
+  pages. Decoded per TEX0 (with TEXA) and the generation of the 8 KB pages it reads; CSM1 palettes, CT32 or CT16.
+- **The screen**: the game draws fields, 640 x 224 (its SCISSOR), shown doubled.
+- **Captures**: `eyetoy --hidden` renders offscreen, `EYETOY_CAPTURE_FRAMES` / `EYETOY_CAPTURE_DIR` write PNGs. The
+  first pictures (docs/screenshots): the memory-card notices, the hub's start screen ("stand inside the outline and
+  wave over the start motion"), character and difficulty selection, Beat Freak's HUD and countdown. The 3D (Beat
+  Freak's speakers, the hub's models) is VU1's: next.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.

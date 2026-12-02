@@ -12,11 +12,15 @@
 // Natively, KickDMA reads both chains (Chain below) into their steps and the frame is done when it returns: nothing is
 // written to a DMA register and no interrupt is raised. The steps are what the native renderer draws from (next).
 #include "eyetoy_port.h"
+#include "eyetoy_gs.h"
+#include "bozo/render/renderer.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace eyetoy
@@ -39,10 +43,12 @@ namespace eyetoy
         constexpr uint64_t kCarryOn = 0x6e4f207972726143ull; // "Carry On"
         constexpr uint64_t kFinished = 0x64656873696e6946ull; // "Finished"
 
-        // A step of a chain: its payloads (address, quadwords) in transfer order.
+        // A step of a chain: each tag, in transfer order: its payload (address, quadwords, possibly none) and its upper
+        // 64 bits (VIF1's chain sends them as VIF codes: the channel's TTE).
         struct Piece
         {
             uint32_t address, quadwords;
+            uint64_t tagHigh;
         };
         using Step = std::vector<Piece>;
 
@@ -68,7 +74,6 @@ namespace eyetoy
                 const uint32_t qwc = static_cast<uint32_t>(lo & 0xFFFFu), id = static_cast<uint32_t>(lo >> 28) & 7u;
                 const bool irq = (lo >> 31) & 1u;
                 const uint32_t addr = static_cast<uint32_t>(lo >> 32);
-                (void)hi;
                 if (dump)
                     std::printf("[eyetoy:dma]   %08x: id %u qwc %u irq %d addr %08x | %08x %08x | next qw %016llx\n", tadr, id, qwc,
                                 irq, addr, static_cast<uint32_t>(hi), static_cast<uint32_t>(hi >> 32),
@@ -92,8 +97,7 @@ namespace eyetoy
                     break;
                 case 7: end = true; break;                        // end
                 }
-                if (qwc)
-                    c.steps.back().push_back(Piece{data, qwc});
+                c.steps.back().push_back(Piece{data, qwc, hi});
                 if (end || irq)
                 {
                     // The channel stops here; the sync packet Continue / Terminate wrote is the tag that stopped it and
@@ -130,6 +134,122 @@ namespace eyetoy
             return n;
         }
 
+        // EYETOY_DUMP_DMA_DIR=<folder> with EYETOY_DUMP_DMA_FRAMES=n,m,...: those frames' payloads, for study, as
+        // <folder>/frame<n>.bin: per tag, in transfer order, {u32 chain (0: KickDMA's a0, 1: its a1), u32 step,
+        // u32 address, u32 quadwords, u64 the tag's upper half} then its quadwords.
+        void dumpPayloads(const Chain &v, const Chain &g, uint64_t frame)
+        {
+            static const char *dir = std::getenv("EYETOY_DUMP_DMA_DIR");
+            static const std::vector<uint64_t> frames = [] {
+                std::vector<uint64_t> f;
+                if (const char *s = std::getenv("EYETOY_DUMP_DMA_FRAMES"))
+                    for (char *e = const_cast<char *>(s); *e;)
+                    {
+                        f.push_back(std::strtoull(e, &e, 0));
+                        while (*e == ',' || *e == ' ')
+                            ++e;
+                    }
+                return f;
+            }();
+            if (!dir || std::find(frames.begin(), frames.end(), frame) == frames.end())
+                return;
+            const std::string path = std::string(dir) + "/frame" + std::to_string(frame) + ".bin";
+            FILE *f = std::fopen(path.c_str(), "wb");
+            if (!f)
+                return;
+            const Chain *chains[2] = {&v, &g};
+            for (uint32_t c = 0; c < 2; ++c)
+                for (uint32_t s = 0; s < chains[c]->steps.size(); ++s)
+                    for (const Piece &p : chains[c]->steps[s])
+                    {
+                        const uint32_t header[4] = {c, s, p.address, p.quadwords};
+                        std::fwrite(header, 4, 4, f);
+                        std::fwrite(&p.tagHigh, 8, 1, f);
+                        for (uint32_t q = 0; q < p.quadwords; ++q)
+                            std::fwrite(at(p.address + q * 16), 1, 16, f);
+                    }
+            std::fclose(f);
+            std::printf("[eyetoy:dma] frame %llu's payloads written to %s\n", static_cast<unsigned long long>(frame),
+                        path.c_str());
+        }
+
+        // A step's VIF1 codes (the chain's tags' upper halves and payloads, as the channel sends them with TTE): DIRECT
+        // payloads are GIF packets (PATH2) for the translator; UNPACK, MPG and MSCAL feed VU1's programs, answered
+        // natively per program (next); the rest set VIF's own registers.
+        struct VifCounts
+        {
+            uint64_t directs = 0, programs = 0, unpacks = 0;
+        } g_vif;
+
+        void vifStream(const std::vector<uint8_t> &stream)
+        {
+            const size_t words = stream.size() / 4;
+            auto word = [&](size_t i) { uint32_t w; std::memcpy(&w, stream.data() + i * 4, 4); return w; };
+            size_t i = 0;
+            while (i < words)
+            {
+                const uint32_t code = word(i++);
+                const uint32_t cmd = (code >> 24) & 0x7F, imm = code & 0xFFFF, num = (code >> 16) & 0xFF;
+                if (cmd >= 0x60) // UNPACK
+                {
+                    const uint32_t vn = (cmd >> 2) & 3, vl = cmd & 3, n = num ? num : 256;
+                    i += ((32u >> vl) * (vn + 1) * n + 31) / 32;
+                    ++g_vif.unpacks;
+                }
+                else if (cmd == 0x4A) // MPG
+                    i += size_t(num ? num : 256) * 2;
+                else if (cmd == 0x50 || cmd == 0x51) // DIRECT / DIRECTHL: GIF packets on the next quadword
+                {
+                    i = (i + 3) / 4 * 4;
+                    const size_t qwords = imm ? imm : 65536;
+                    const size_t bytes = std::min(qwords * 16, stream.size() - std::min(stream.size(), i * 4));
+                    eyetoy::gs::packets(stream.data() + i * 4, bytes);
+                    i += qwords * 4;
+                    ++g_vif.directs;
+                }
+                else if (cmd == 0x20) // STMASK
+                    i += 1;
+                else if (cmd == 0x30 || cmd == 0x31) // STROW / STCOL
+                    i += 4;
+                else if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17) // MSCAL / MSCALF / MSCNT
+                    ++g_vif.programs;
+            }
+        }
+
+        // A frame drawn natively: step by step, the GIF chain's packets (PATH3: the uploads) then VIF1's.
+        void drawFrame(const Chain &gifChain, const Chain &vifChain)
+        {
+            eyetoy::gs::beginFrame();
+            std::vector<uint8_t> buffer;
+            const size_t steps = std::max(gifChain.steps.size(), vifChain.steps.size());
+            for (size_t s = 0; s < steps; ++s)
+            {
+                if (s < gifChain.steps.size())
+                {
+                    buffer.clear();
+                    for (const Piece &p : gifChain.steps[s])
+                        for (uint32_t q = 0; q < p.quadwords; ++q)
+                            buffer.insert(buffer.end(), at(p.address + q * 16), at(p.address + q * 16) + 16);
+                    eyetoy::gs::packets(buffer.data(), buffer.size());
+                }
+                if (s < vifChain.steps.size())
+                {
+                    buffer.clear();
+                    for (const Piece &p : vifChain.steps[s])
+                    {
+                        // The tag's quadword: its lower half is the DMA tag, its upper half two VIF codes.
+                        uint8_t tag[16] = {};
+                        std::memcpy(tag + 8, &p.tagHigh, 8);
+                        buffer.insert(buffer.end(), tag, tag + 16);
+                        for (uint32_t q = 0; q < p.quadwords; ++q)
+                            buffer.insert(buffer.end(), at(p.address + q * 16), at(p.address + q * 16) + 16);
+                    }
+                    vifStream(buffer);
+                }
+            }
+            eyetoy::gs::endFrame();
+        }
+
         // DmaSync::KickDMA(vif1Chain, gifChain) 0x1253c0.
         void kickDma(uint8_t *, R5900Context *ctx, Runtime *rt)
         {
@@ -144,6 +264,11 @@ namespace eyetoy
                 std::printf("[eyetoy:dma] frame %llu's GIF chain:\n", static_cast<unsigned long long>(g_frames + 1));
             const Chain g = readChain(gif, dump);
             ++g_frames;
+            dumpPayloads(v, g, g_frames);
+            // KickDMA's a0 is the GIF channel's chain (PATH3: the uploads), a1 VIF1's (the draws): see the notes.
+            if (!v.error && !g.error)
+                drawFrame(v, g);
+            eyetoy::gs::report(g_frames);
             if (v.error || g.error || v.steps.size() != g.steps.size())
                 std::fprintf(stderr, "[eyetoy:dma] frame %llu: VIF1 %08x (%s), GIF %08x (%s), %zu / %zu steps\n",
                              static_cast<unsigned long long>(g_frames), vif, v.error ? v.error : "ok", gif,
@@ -176,5 +301,8 @@ namespace eyetoy
         g_spr = rt.memory.scratchpad();
         r.registerFunction(0x124fc0, syncVu1GifGs); // DmaSync::Sync_Vu1_Gif_GS
         r.registerFunction(0x1253c0, kickDma);      // DmaSync::KickDMA
+        auto &renderer = bozo::render::Renderer::instance();
+        renderer.setEnabled(true);
+        renderer.setPresentsAlone(true);
     }
 } // namespace eyetoy

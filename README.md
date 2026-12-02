@@ -25,11 +25,21 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**Early bring-up: nothing is drawn yet.** The headless runner plays the game's logic with no picture: it boots
-through the IOP set-up, sound driver and file system, plays past the intro movies (not decoded yet: each ends at
-once), reaches the **main menu** (the hub) with a simulated camera, and a scripted controller walks the hub's menus
-into a mini-game. Every frame's drawing is already read natively from the game's display lists; turning it into
-pictures is the next stage. There is no window build yet.
+**Early bring-up: the menus draw; the 3D does not yet.** The game boots through its IOP set-up, sound driver and file
+system, plays past the intro movies (not decoded yet: each ends at once) and reaches the **main menu** with a simulated
+camera. Its 2D (menus, text, icons, the camera's picture) is drawn natively from the game's own display lists; the 3D
+drawn by its VU1 programs is next. There is no sound in the window build yet.
+
+### Screenshots
+
+Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: no real camera is ever opened).
+
+| | |
+|:---:|:---:|
+| ![The main menu: stand inside the outline and wave over Start](docs/screenshots/hub_start.png) | ![Choosing a character](docs/screenshots/character_select.png) |
+| The main menu, waiting for a wave over Start | Choosing a character |
+| ![Choosing a difficulty](docs/screenshots/difficulty_select.png) | ![Beat Freak's countdown: its 3D speakers are not drawn yet](docs/screenshots/beatfreak_countdown.png) |
+| Choosing a difficulty | Beat Freak's countdown (its 3D is not drawn yet) |
 
 | Milestone | |
 |---|:---:|
@@ -40,9 +50,10 @@ pictures is the next stage. There is no window build yet.
 | Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc; sound banks load, untested for sound | 🔧 |
 | Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
 | The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
-| Drawing: the loading screen, logos, menus (native renderer) | 🔧 |
+| Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
+| Drawing: the 3D (the VU1 programs, answered natively) | 🔧 |
 | Movies (the intro, the hub's): decoded natively | ⏳ |
-| Window build (`eyetoy`), controller input, memory cards | ⏳ |
+| Window build (`eyetoy`): the picture, hidden-window captures; sound and the PC's controller next | 🔧 |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: moving test pictures, a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |

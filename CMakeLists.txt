@@ -23,7 +23,7 @@ if(NOT BOZO_ENGINE_DIR OR BOZO_ENGINE_DIR STREQUAL "${CMAKE_SOURCE_DIR}/BozoEngi
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cmake/bozo_engine.json")
 endif()
 # The window build (eyetoy) comes once the game boots headless: off until then (no SDL3/ImGui fetch).
-option(EYETOY_WINDOW "Build the SDL3 native game window (eyetoy) next to eyetoy-headless" OFF)
+option(EYETOY_WINDOW "Build the SDL3 native game window (eyetoy) next to eyetoy-headless" ON)
 set(BOZO_APP ${EYETOY_WINDOW} CACHE BOOL "" FORCE)
 set(BOZO_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(BOZO_REQUIRE_FFMPEG OFF CACHE BOOL "The movies need native decoding (not wired up yet)")
@@ -113,4 +113,13 @@ add_dependencies(eyetoy-headless eyetoy_native_audio)
 target_compile_definitions(eyetoy-headless PRIVATE EYETOY_DEFAULT_ELF="${eyetoy_image}" EYETOY_DEFAULT_ISO="${EYETOY_ISO}")
 if(MINGW)
   target_link_options(eyetoy-headless PRIVATE -static)
+endif()
+
+# The window build: the game's picture in an SDL3 window (no sound yet); --hidden renders offscreen for captures.
+if(EYETOY_WINDOW)
+  add_executable(eyetoy runtime/eyetoy_main.cpp ${eyetoy_runtime_sources})
+  target_link_libraries(eyetoy PRIVATE eyetoy_game bozo_host bozo_app)
+  target_include_directories(eyetoy PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_audio_gen})
+  add_dependencies(eyetoy eyetoy_native_audio)
+  target_compile_definitions(eyetoy PRIVATE EYETOY_WITH_WINDOW EYETOY_DEFAULT_ELF="${eyetoy_image}" EYETOY_DEFAULT_ISO="${EYETOY_ISO}")
 endif()

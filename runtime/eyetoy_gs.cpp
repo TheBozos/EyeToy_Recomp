@@ -1,0 +1,592 @@
+// EyeToy: Play's GIF packets drawn natively: the game's display lists read as data (the user's choice for this port's
+// renderer, docs/RECOMP_NOTES.md, "Drawing"). No GS is modelled: nothing is rasterised and nothing draws into a copy
+// of the GS's memory. Each primitive the packets describe (sprites, triangles, strips, fans, lines) and the register
+// state it is drawn with (PRIM, TEX0, CLAMP, ALPHA, TEST, ZBUF, XYOFFSET) becomes a draw of BozoEngine's renderer, in
+// the GS's own screen coordinates.
+//
+// Textures: the game uploads them with IMAGE transfers (BITBLTBUF, TRXPOS, TRXREG, TRXDIR, then the data). The uploads
+// are kept in the GS's memory arrangement (runtime/eyetoy_gs_layout.h) so that a texture is decoded as the GS reads
+// it: the game's swizzled textures are T8 / T4 data sent as CT32, and their palettes share those pages. A texture is
+// decoded once per TEX0 and the uploads it was read from (a generation per 8 KB page).
+#include "eyetoy_gs.h"
+#include "eyetoy_gs_layout.h"
+#include "bozo/render/renderer.h"
+#include "bozo/render/texture.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace eyetoy::gs
+{
+    namespace
+    {
+        using bozo::render::Material;
+        using bozo::render::Texture;
+        using bozo::render::Vertex;
+        using namespace gslayout;
+
+        // ---- The uploads, in the GS's memory arrangement (4 MB) --------------------------------------------------------
+        std::vector<uint32_t> g_mem(1u << 20);
+        std::array<uint32_t, 512> g_pageGeneration{};
+        uint32_t g_generation = 1;
+        uint8_t *bytes() { return reinterpret_cast<uint8_t *>(g_mem.data()); }
+
+        void writePixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v)
+        {
+            uint32_t word = 0;
+            switch (psm)
+            {
+            case 0x00: word = addr32(bp, bw, x, y); g_mem[word] = v; break;
+            case 0x01: word = addr32(bp, bw, x, y); g_mem[word] = (g_mem[word] & 0xFF000000u) | (v & 0xFFFFFFu); break;
+            case 0x02: case 0x0a:
+            {
+                const uint32_t h = addr16(bp, bw, x, y, psm == 0x0a);
+                reinterpret_cast<uint16_t *>(g_mem.data())[h] = static_cast<uint16_t>(v);
+                word = h >> 1;
+                break;
+            }
+            case 0x13: { const uint32_t b = addr8(bp, bw, x, y); bytes()[b] = static_cast<uint8_t>(v); word = b >> 2; break; }
+            case 0x14:
+            {
+                const uint32_t n = addr4(bp, bw, x, y);
+                uint8_t &b = bytes()[n >> 1];
+                b = (n & 1) ? static_cast<uint8_t>((b & 0x0F) | ((v & 0xF) << 4)) : static_cast<uint8_t>((b & 0xF0) | (v & 0xF));
+                word = n >> 3;
+                break;
+            }
+            case 0x1b: word = addr32(bp, bw, x, y); g_mem[word] = (g_mem[word] & 0x00FFFFFFu) | ((v & 0xFF) << 24); break;
+            case 0x24: word = addr32(bp, bw, x, y); g_mem[word] = (g_mem[word] & 0xF0FFFFFFu) | ((v & 0xF) << 24); break;
+            case 0x2c: word = addr32(bp, bw, x, y); g_mem[word] = (g_mem[word] & 0x0FFFFFFFu) | ((v & 0xF) << 28); break;
+            default: return;
+            }
+            g_pageGeneration[(word >> 11) & 511] = g_generation;
+        }
+
+        uint32_t readPixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)
+        {
+            switch (psm)
+            {
+            case 0x00: case 0x01: return g_mem[addr32(bp, bw, x, y)];
+            case 0x02: case 0x0a: return reinterpret_cast<const uint16_t *>(g_mem.data())[addr16(bp, bw, x, y, psm == 0x0a)];
+            case 0x13: return bytes()[addr8(bp, bw, x, y)];
+            case 0x14: { const uint32_t n = addr4(bp, bw, x, y); return (bytes()[n >> 1] >> ((n & 1) * 4)) & 0xF; }
+            case 0x1b: return g_mem[addr32(bp, bw, x, y)] >> 24;
+            case 0x24: return (g_mem[addr32(bp, bw, x, y)] >> 24) & 0xF;
+            case 0x2c: return g_mem[addr32(bp, bw, x, y)] >> 28;
+            default: return 0;
+            }
+        }
+
+        // ---- The registers -------------------------------------------------------------------------------------------
+        struct Context
+        {
+            uint64_t tex0 = 0, tex1 = 0, clamp = 0, xyoffset = 0, alpha = 0, test = 0, frame = 0, zbuf = 0, scissor = 0;
+        };
+        struct State
+        {
+            uint64_t prim = 0, prmode = 0, prmodecont = 1, rgbaq = 0x3F80000080808080ull, st = 0, uv = 0, texa = 0;
+            uint64_t bitbltbuf = 0, trxpos = 0, trxreg = 0, fogcol = 0;
+            float q = 1.0f;
+            Context ctx[2];
+        } g_s;
+
+        // An IMAGE transfer in progress.
+        struct Image
+        {
+            bool active = false;
+            uint32_t bp = 0, bw = 0, psm = 0, x0 = 0, y0 = 0, w = 0, h = 0, x = 0, y = 0;
+        } g_image;
+
+        struct Counts
+        {
+            uint64_t prims = 0, batches = 0, decoded = 0, uploads = 0, uploadBytes = 0, skipped = 0;
+        } g_counts;
+
+        // ---- Textures ------------------------------------------------------------------------------------------------
+        struct Cached
+        {
+            std::shared_ptr<Texture> texture;
+            uint64_t stamp = 0;
+        };
+        std::unordered_map<uint64_t, Cached> g_textures;
+
+        uint32_t expand16(uint32_t c)
+        {
+            const uint32_t r = (c & 0x1F) << 3, g = ((c >> 5) & 0x1F) << 3, b = ((c >> 10) & 0x1F) << 3;
+            const uint32_t ta0 = g_s.texa & 0xFF, ta1 = (g_s.texa >> 32) & 0xFF;
+            const bool aem = (g_s.texa >> 15) & 1;
+            const uint32_t a = (c & 0x8000) ? ta1 : (aem && (c & 0x7FFF) == 0 ? 0 : ta0);
+            return r | (g << 8) | (b << 16) | (a << 24);
+        }
+
+        // The pages a texture reads (its data and its palette), for the cache's stamp.
+        uint64_t stampFor(uint32_t tbp, uint32_t bytesSpan, uint32_t cbp, bool palette)
+        {
+            uint64_t h = 1469598103934665603ull;
+            const uint32_t first = tbp >> 5, last = std::min<uint32_t>(511, (tbp * 256 + bytesSpan + 8191) / 8192);
+            for (uint32_t p = first; p <= last && p < 512; ++p)
+                h = (h ^ g_pageGeneration[p]) * 1099511628211ull;
+            if (palette)
+                h = (h ^ g_pageGeneration[(cbp >> 5) & 511]) * 1099511628211ull;
+            return h;
+        }
+
+        std::shared_ptr<const Texture> texture(uint64_t tex0)
+        {
+            const uint32_t tbp = tex0 & 0x3FFF, tbw = (tex0 >> 14) & 0x3F, psm = (tex0 >> 20) & 0x3F;
+            const uint32_t tw = 1u << std::min<uint32_t>((tex0 >> 26) & 0xF, 10), th = 1u << std::min<uint32_t>((tex0 >> 30) & 0xF, 10);
+            const uint32_t cbp = (tex0 >> 37) & 0x3FFF, cpsm = (tex0 >> 51) & 0xF, csm = (tex0 >> 55) & 1, csa = (tex0 >> 56) & 0x1F;
+            const bool indexed = psm == 0x13 || psm == 0x14 || psm == 0x1b || psm == 0x24 || psm == 0x2c;
+            const uint32_t bpp = psm == 0x00 || psm == 0x01 ? 32 : psm == 0x02 || psm == 0x0a ? 16 : (psm == 0x13 || psm == 0x1b) ? 8 : 4;
+            const uint32_t span = std::max(tbw, 1u) * 64 * th * bpp / 8;
+            const uint64_t key = tex0 & 0x3FFFFFFFFFFFFFFFull ^ (g_s.texa * 0x9E3779B97F4A7C15ull);
+            const uint64_t stamp = stampFor(tbp, span, cbp, indexed);
+            Cached &c = g_textures[key];
+            if (c.texture && c.stamp == stamp)
+                return c.texture;
+            auto t = std::make_shared<Texture>();
+            t->width = tw;
+            t->height = th;
+            t->key = key;
+            t->version = ++g_counts.decoded;
+            t->rgba.resize(size_t(tw) * th);
+            // The palette (CSM1: 16 x 16 for T8, 8 x 2 per CSA for T4, CT32 or CT16).
+            std::array<uint32_t, 256> clut{};
+            if (indexed)
+            {
+                const uint32_t n = (psm == 0x13 || psm == 0x1b) ? 256 : 16;
+                for (uint32_t i = 0; i < n; ++i)
+                {
+                    const uint32_t entry = (n == 16 ? csa * 16 : 0) + i;
+                    uint32_t x, y;
+                    if (csm == 0)
+                        bozo::render::csm1Position(entry & 0xFF, x, y);
+                    else
+                        x = entry, y = 0;
+                    const uint32_t v = readPixel(cpsm == 0 ? 0x00 : cpsm, cbp, 1, x, y);
+                    clut[i] = cpsm == 0 ? v : expand16(v);
+                }
+            }
+            const uint32_t bw = std::max(tbw, 1u);
+            for (uint32_t y = 0; y < th; ++y)
+                for (uint32_t x = 0; x < tw; ++x)
+                {
+                    const uint32_t v = readPixel(psm, tbp, bw, x, y);
+                    uint32_t rgba;
+                    switch (psm)
+                    {
+                    case 0x00: rgba = v; break;
+                    case 0x01: rgba = (v & 0xFFFFFF) | ((g_s.texa & 0xFF) << 24); break;
+                    case 0x02: case 0x0a: rgba = expand16(v); break;
+                    default: rgba = clut[v & 0xFF]; break;
+                    }
+                    t->rgba[size_t(y) * tw + x] = rgba;
+                }
+            c.texture = t;
+            c.stamp = stamp;
+            return t;
+        }
+
+        // ---- Draws ---------------------------------------------------------------------------------------------------
+        struct GsVertex
+        {
+            float x, y, z, u, v, q;
+            uint32_t rgba;
+            float fog;
+        };
+        std::vector<GsVertex> g_queue;
+
+        // The batch being built: one material and texture, its triangles' vertices.
+        struct Batch
+        {
+            Material material;
+            std::shared_ptr<const Texture> texture;
+            uint64_t key = ~0ull;
+            std::vector<Vertex> vertices;
+        } g_batch;
+        constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        bool g_inFrame = false;
+        // The picture's size in the GS's screen pixels: context 1's SCISSOR as the frame before left it. The game draws
+        // fields (640 x 224, the GS's interlaced field mode), and the display doubles them.
+        float g_screenWidth = 640.0f, g_screenHeight = 224.0f;
+
+        void flush()
+        {
+            if (!g_batch.vertices.empty() && g_inFrame)
+            {
+                auto &r = bozo::render::Renderer::instance();
+                if (g_batch.texture)
+                    r.draw(g_batch.material, kIdentity, g_batch.vertices.data(), static_cast<uint32_t>(g_batch.vertices.size()), g_batch.texture);
+                else
+                    r.draw(g_batch.material, kIdentity, g_batch.vertices.data(), static_cast<uint32_t>(g_batch.vertices.size()));
+                ++g_counts.batches;
+            }
+            g_batch.vertices.clear();
+        }
+
+        Material material(const Context &c, uint64_t attrs)
+        {
+            Material m;
+            m.textured = (attrs >> 4) & 1;
+            m.tex0 = c.tex0;
+            m.texa = g_s.texa;
+            // ALPHA: (A - B) * C / 128 + D, A / B / D: 0 Cs, 1 Cd, 2 zero; C: 0 As, 1 Ad, 2 FIX.
+            if ((attrs >> 6) & 1)
+            {
+                const uint32_t a = c.alpha & 3, b = (c.alpha >> 2) & 3, cc = (c.alpha >> 4) & 3, d = (c.alpha >> 6) & 3;
+                if (a == 0 && b == 1 && cc == 0 && d == 1)
+                    m.blend = Material::Blend::Alpha;
+                else if (a == 0 && b == 2 && cc == 0 && d == 1)
+                    m.blend = Material::Blend::Additive;
+                else if (a == 0 && b == 2 && cc == 1 && d == 1)
+                    m.blend = Material::Blend::AdditiveByDestination;
+                else
+                    m.blend = Material::Blend::Alpha;
+            }
+            else
+                m.blend = Material::Blend::Opaque;
+            // TEST: alpha test (ATE, ATST, AREF), depth (ZTE, ZTST).
+            const uint32_t ate = c.test & 1, atst = (c.test >> 1) & 7, aref = (c.test >> 4) & 0xFF;
+            if (ate && (atst == 5 || atst == 6))
+            {
+                m.alphaTest = true;
+                m.alphaRef = static_cast<uint8_t>(atst == 6 ? aref : (aref ? aref - 1 : 0));
+            }
+            const uint32_t ztst = (c.test >> 17) & 3;
+            m.depthTest = ((c.test >> 16) & 1) && ztst >= 2;
+            m.depthWrite = !((c.zbuf >> 32) & 1) && ((c.test >> 16) & 1);
+            m.clampU = (c.clamp & 3) == 1;
+            m.clampV = ((c.clamp >> 2) & 3) == 1;
+            m.nearest = !((c.tex1 >> 5) & 1);
+            m.textureFunction = static_cast<Material::TextureFunction>((c.tex0 >> 35) & 3);
+            m.textureAlpha = (c.tex0 >> 34) & 1;
+            m.fog = (attrs >> 5) & 1;
+            m.fogColour = static_cast<uint32_t>(g_s.fogcol & 0xFFFFFF);
+            m.lines = (attrs & 7) == 1 || (attrs & 7) == 2;
+            return m;
+        }
+
+        void addVertex(const GsVertex &g, const Texture *t)
+        {
+            Vertex v;
+            v.x = g.x;
+            v.y = g.y;
+            v.z = g.z;
+            v.u = t ? g.u / float(t->width) : g.u;
+            v.v = t ? g.v / float(t->height) : g.v;
+            v.rgba = g.rgba;
+            v.fog = g.fog;
+            v.q = 1.0f;
+            g_batch.vertices.push_back(v);
+        }
+
+        void emit(const GsVertex *v, uint32_t type, uint64_t attrs)
+        {
+            const Context &c = g_s.ctx[(attrs >> 9) & 1];
+            if (type == 0 || type == 7) // points: none of the game's visible pictures (counted)
+            {
+                ++g_counts.skipped;
+                return;
+            }
+            ++g_counts.prims;
+            const bool textured = (attrs >> 4) & 1;
+            std::shared_ptr<const Texture> tex = textured ? texture(c.tex0) : nullptr;
+            const uint64_t key = (attrs & 0x7F8) ^ (c.tex0 * 31) ^ (c.alpha * 131) ^ (c.test * 1031) ^ (c.clamp * 7) ^
+                                 (c.tex1 * 3) ^ (uint64_t(type == 1 || type == 2) << 63) ^ (tex ? tex->version << 40 : 0);
+            if (key != g_batch.key || tex != g_batch.texture)
+            {
+                flush();
+                g_batch.material = material(c, attrs);
+                g_batch.texture = tex;
+                g_batch.key = key;
+            }
+            const Texture *t = tex.get();
+            switch (type)
+            {
+            case 1: case 2: // a line: its two ends
+                addVertex(v[0], t);
+                addVertex(v[1], t);
+                break;
+            case 6: // a sprite: two corners, the second's colour (the GS's flat shading)
+            {
+                GsVertex a = v[0], b = v[1];
+                a.rgba = b.rgba;
+                GsVertex ab{b.x, a.y, b.z, b.u, a.v, b.q, b.rgba, b.fog}, ba{a.x, b.y, b.z, a.u, b.v, b.q, b.rgba, b.fog};
+                a.z = b.z;
+                addVertex(a, t); addVertex(ab, t); addVertex(ba, t);
+                addVertex(ab, t); addVertex(b, t); addVertex(ba, t);
+                break;
+            }
+            default: // triangles
+            {
+                GsVertex a = v[0], b = v[1], d = v[2];
+                if (!((attrs >> 3) & 1)) // flat shading: the last vertex's colour
+                    a.rgba = b.rgba = d.rgba;
+                addVertex(a, t); addVertex(b, t); addVertex(d, t);
+                break;
+            }
+            }
+        }
+
+        // A vertex: X and Y in 12.4 primitive coordinates, Z, F (0-255).
+        void vertexKick(uint32_t x16, uint32_t y16, uint32_t z, uint32_t fog, bool draw)
+        {
+            const uint64_t attrs = (g_s.prmodecont & 1) ? g_s.prim : (g_s.prmode & ~7ull) | (g_s.prim & 7);
+            const Context &c = g_s.ctx[(attrs >> 9) & 1];
+            GsVertex v;
+            v.x = (float(x16) - float(c.xyoffset & 0xFFFF)) / 16.0f;
+            v.y = (float(y16) - float((c.xyoffset >> 32) & 0xFFFF)) / 16.0f;
+            v.z = float(z);
+            v.fog = float(fog) / 255.0f;
+            v.rgba = static_cast<uint32_t>(g_s.rgbaq);
+            v.q = g_s.q;
+            if ((attrs >> 8) & 1) // FST: UV in texels (10.4)
+            {
+                v.u = float(g_s.uv & 0x3FFF) / 16.0f;
+                v.v = float((g_s.uv >> 16) & 0x3FFF) / 16.0f;
+            }
+            else // STQ, divided here (perspective is the 3D's, not the 2D's)
+            {
+                float s, t;
+                const uint32_t sb = static_cast<uint32_t>(g_s.st), tb = static_cast<uint32_t>(g_s.st >> 32);
+                std::memcpy(&s, &sb, 4);
+                std::memcpy(&t, &tb, 4);
+                const float q = g_s.q != 0.0f ? g_s.q : 1.0f;
+                const uint32_t tw = 1u << ((c.tex0 >> 26) & 0xF), th = 1u << ((c.tex0 >> 30) & 0xF);
+                v.u = s / q * float(tw);
+                v.v = t / q * float(th);
+            }
+            const uint32_t type = attrs & 7;
+            static const uint32_t need[8] = {1, 2, 2, 3, 3, 3, 2, 1};
+            g_queue.push_back(v);
+            if (g_queue.size() < need[type])
+                return;
+            if (draw)
+                emit(g_queue.data() + g_queue.size() - need[type], type, attrs);
+            switch (type)
+            {
+            case 2: g_queue.erase(g_queue.begin()); break;                     // line strip: keep the last
+            case 4: g_queue.erase(g_queue.begin()); break;                     // triangle strip: keep two
+            case 5: g_queue.erase(g_queue.begin() + 1); break;                 // fan: keep the first and the last
+            default: g_queue.clear(); break;
+            }
+        }
+
+        void imageStart()
+        {
+            const uint64_t b = g_s.bitbltbuf, p = g_s.trxpos, r = g_s.trxreg;
+            g_image.active = true;
+            g_image.bp = (b >> 32) & 0x3FFF;
+            g_image.bw = std::max<uint32_t>((b >> 48) & 0x3F, 1);
+            g_image.psm = (b >> 56) & 0x3F;
+            g_image.x0 = (p >> 32) & 0x7FF;
+            g_image.y0 = (p >> 48) & 0x7FF;
+            g_image.w = r & 0xFFF;
+            g_image.h = (r >> 32) & 0xFFF;
+            g_image.x = g_image.y = 0;
+            ++g_generation;
+            ++g_counts.uploads;
+        }
+
+        void imagePixel(uint32_t v)
+        {
+            Image &im = g_image;
+            if (!im.active || im.y >= im.h)
+                return;
+            writePixel(im.psm, im.bp, im.bw, im.x0 + im.x, im.y0 + im.y, v);
+            if (++im.x >= im.w)
+            {
+                im.x = 0;
+                if (++im.y >= im.h)
+                    im.active = false;
+            }
+        }
+
+        void imageQuadword(const uint8_t *q)
+        {
+            g_counts.uploadBytes += 16;
+            switch (g_image.psm)
+            {
+            case 0x00: for (int i = 0; i < 4; ++i) { uint32_t v; std::memcpy(&v, q + i * 4, 4); imagePixel(v); } break;
+            case 0x01: for (int i = 0; i < 16; i += 3) { if (i + 3 > 16) break; imagePixel(q[i] | (q[i + 1] << 8) | (q[i + 2] << 16)); } break;
+            case 0x02: case 0x0a: for (int i = 0; i < 8; ++i) imagePixel(q[i * 2] | (q[i * 2 + 1] << 8)); break;
+            case 0x13: case 0x1b: for (int i = 0; i < 16; ++i) imagePixel(q[i]); break;
+            default: for (int i = 0; i < 16; ++i) { imagePixel(q[i] & 0xF); imagePixel(q[i] >> 4); } break;
+            }
+        }
+
+        void writeRegister(uint32_t a, uint64_t d)
+        {
+            switch (a)
+            {
+            case 0x00: g_s.prim = d & 0x7FF; g_queue.clear(); break;
+            case 0x01: { g_s.rgbaq = d; const uint32_t qb = static_cast<uint32_t>(d >> 32); std::memcpy(&g_s.q, &qb, 4); break; }
+            case 0x02: g_s.st = d; break;
+            case 0x03: g_s.uv = d; break;
+            // XYZF2 / XYZ2 (X 0-15, Y 16-31, Z 32-55 or 32-63, F 56-63); XYZF3 / XYZ3 set the vertex without drawing.
+            case 0x04: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32) & 0xFFFFFF, static_cast<uint32_t>(d >> 56), true); break;
+            case 0x05: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32), 255, true); break;
+            case 0x0c: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32) & 0xFFFFFF, static_cast<uint32_t>(d >> 56), false); break;
+            case 0x0d: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32), 255, false); break;
+            case 0x06: g_s.ctx[0].tex0 = d; break;
+            case 0x07: g_s.ctx[1].tex0 = d; break;
+            case 0x08: g_s.ctx[0].clamp = d; break;
+            case 0x09: g_s.ctx[1].clamp = d; break;
+            case 0x14: g_s.ctx[0].tex1 = d; break;
+            case 0x15: g_s.ctx[1].tex1 = d; break;
+            case 0x18: g_s.ctx[0].xyoffset = d; break;
+            case 0x19: g_s.ctx[1].xyoffset = d; break;
+            case 0x1a: g_s.prmodecont = d; break;
+            case 0x1b: g_s.prmode = d; break;
+            case 0x3b: g_s.texa = d; break;
+            case 0x3d: g_s.fogcol = d; break;
+            case 0x40: g_s.ctx[0].scissor = d; break;
+            case 0x41: g_s.ctx[1].scissor = d; break;
+            case 0x42: g_s.ctx[0].alpha = d; break;
+            case 0x43: g_s.ctx[1].alpha = d; break;
+            case 0x47: g_s.ctx[0].test = d; break;
+            case 0x48: g_s.ctx[1].test = d; break;
+            case 0x4c: g_s.ctx[0].frame = d; break;
+            case 0x4d: g_s.ctx[1].frame = d; break;
+            case 0x4e: g_s.ctx[0].zbuf = d; break;
+            case 0x4f: g_s.ctx[1].zbuf = d; break;
+            case 0x50: g_s.bitbltbuf = d; break;
+            case 0x51: g_s.trxpos = d; break;
+            case 0x52: g_s.trxreg = d; break;
+            case 0x53: if ((d & 3) == 0) imageStart(); else g_image.active = false; break;
+            default: break;
+            }
+        }
+
+        // A PACKED quadword for register descriptor r.
+        void packed(uint32_t r, uint64_t lo, uint64_t hi)
+        {
+            switch (r)
+            {
+            case 0x0: writeRegister(0x00, lo); break;
+            case 0x1: // RGBAQ: R G B A in the four words' low bytes; Q is the last ST's
+            {
+                const uint64_t rgba = (lo & 0xFF) | (((lo >> 32) & 0xFF) << 8) | ((hi & 0xFF) << 16) | (((hi >> 32) & 0xFF) << 24);
+                uint32_t qb;
+                std::memcpy(&qb, &g_s.q, 4);
+                g_s.rgbaq = rgba | (uint64_t(qb) << 32);
+                break;
+            }
+            case 0x2: { g_s.st = lo; const uint32_t qb = static_cast<uint32_t>(hi); std::memcpy(&g_s.q, &qb, 4); break; }
+            case 0x3: g_s.uv = (lo & 0x3FFF) | (((lo >> 32) & 0x3FFF) << 16); break;
+            case 0x4: // XYZF2: X Y in the low words, Z (24) and F (8) in the high
+            {
+                const bool adc = (hi >> 47) & 1;
+                vertexKick(lo & 0xFFFF, (lo >> 32) & 0xFFFF, static_cast<uint32_t>((hi >> 4) & 0xFFFFFF), static_cast<uint32_t>((hi >> 36) & 0xFF), !adc);
+                break;
+            }
+            case 0x5:
+            {
+                const bool adc = (hi >> 47) & 1;
+                vertexKick(lo & 0xFFFF, (lo >> 32) & 0xFFFF, static_cast<uint32_t>(hi), 255, !adc);
+                break;
+            }
+            case 0xa: break; // FOG
+            case 0xe: writeRegister(static_cast<uint32_t>(hi & 0xFF), lo); break;
+            case 0xf: break; // NOP
+            default: writeRegister(r, lo); break;
+            }
+        }
+    } // namespace
+
+    void beginFrame()
+    {
+        auto &r = bozo::render::Renderer::instance();
+        bozo::render::Screen screen;
+        screen.originX = 0.0f; // the vertices are the GS's screen pixels already (vertexKick)
+        screen.originY = 0.0f;
+        screen.width = g_screenWidth;
+        screen.height = g_screenHeight;
+        screen.depthMax = 16777215.0f;
+        r.beginFrame(screen);
+        g_inFrame = true;
+        g_batch.key = ~0ull;
+        g_batch.texture.reset();
+        g_batch.vertices.clear();
+    }
+
+    void packets(const uint8_t *data, size_t size)
+    {
+        const size_t n = size / 16;
+        size_t q = 0;
+        while (q < n)
+        {
+            uint64_t lo, hi;
+            std::memcpy(&lo, data + q * 16, 8);
+            std::memcpy(&hi, data + q * 16 + 8, 8);
+            ++q;
+            const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3, nreg = static_cast<uint32_t>(lo >> 60) ? static_cast<uint32_t>(lo >> 60) : 16;
+            if ((lo >> 46) & 1)
+                writeRegister(0x00, (lo >> 47) & 0x7FF);
+            if (flg == 0) // PACKED
+            {
+                for (uint32_t l = 0; l < nloop; ++l)
+                    for (uint32_t r = 0; r < nreg; ++r)
+                    {
+                        if (q >= n)
+                            return;
+                        uint64_t dl, dh;
+                        std::memcpy(&dl, data + q * 16, 8);
+                        std::memcpy(&dh, data + q * 16 + 8, 8);
+                        ++q;
+                        packed(static_cast<uint32_t>((hi >> (4 * r)) & 0xF), dl, dh);
+                    }
+            }
+            else if (flg == 1) // REGLIST: 64-bit register values, two per quadword
+            {
+                const uint32_t count = nloop * nreg;
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const size_t at = (q * 16) + i * 8;
+                    if (at + 8 > size)
+                        return;
+                    uint64_t d;
+                    std::memcpy(&d, data + at, 8);
+                    const uint32_t reg = static_cast<uint32_t>((hi >> (4 * (i % nreg))) & 0xF);
+                    if (reg != 0xE && reg != 0xF)
+                        writeRegister(reg == 0x1 ? 0x01 : reg == 0x2 ? 0x02 : reg == 0x3 ? 0x03 : reg, d);
+                }
+                q += (count + 1) / 2;
+            }
+            else // IMAGE
+            {
+                for (uint32_t i = 0; i < nloop && q < n; ++i, ++q)
+                    imageQuadword(data + q * 16);
+            }
+        }
+    }
+
+    void endFrame()
+    {
+        flush();
+        const uint64_t sc = g_s.ctx[0].scissor;
+        const float w = float(((sc >> 16) & 0x7FF) + 1), h = float(((sc >> 48) & 0x7FF) + 1);
+        if (w >= 256.0f && w <= 1024.0f && h >= 200.0f && h <= 1024.0f)
+            g_screenWidth = w, g_screenHeight = h;
+        bozo::render::Renderer::instance().endFrame();
+        g_inFrame = false;
+    }
+
+    void report(uint64_t frame)
+    {
+        static const bool on = std::getenv("EYETOY_TRACE_GS") != nullptr;
+        if (on && (frame <= 3 || frame % 300 == 0))
+            std::printf("[eyetoy:gs] frame %llu: %llu primitives, %llu batches, %llu textures decoded, %llu uploads (%llu KB), %llu points skipped\n",
+                        static_cast<unsigned long long>(frame), static_cast<unsigned long long>(g_counts.prims),
+                        static_cast<unsigned long long>(g_counts.batches), static_cast<unsigned long long>(g_counts.decoded),
+                        static_cast<unsigned long long>(g_counts.uploads), static_cast<unsigned long long>(g_counts.uploadBytes / 1024),
+                        static_cast<unsigned long long>(g_counts.skipped));
+        g_counts = Counts{};
+    }
+} // namespace eyetoy::gs
