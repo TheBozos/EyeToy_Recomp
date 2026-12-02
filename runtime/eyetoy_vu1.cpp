@@ -358,10 +358,12 @@ namespace eyetoy::vu1
             LitMesh,  // entries +0 / +2 / +4: the batch at 0 / 256 / 512
             FrameEnd, // the end of the frame's program (129 pairs; uploaded after the 3D, BASE 0, OFFSET 384): entry +1
                       // takes the nine quadwords unpacked at TOP and stores the first at 128 and 512 (for the programs
-                      // after it); +14 kicks the two quadwords unpacked at TOP + 256 (a GIF packet) as they are
+                      // after it) and keeps the sprites' camera; +14 kicks the two quadwords unpacked at TOP + 256 (a GIF
+                      // packet) as they are; +18 draws sixteen sprites (sprites(), below)
             Cull,     // entries +0 / +3 / +6; its end patched "b 6" (or into the clip pass) on to the lit mesh
             Clip,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh
             Skin,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh
+            Burst,    // 177 pairs: +1 kicks TOP + 256, +5 keeps the UVs and spread, +12 a burst of sprites (burst())
         };
         std::map<uint64_t, Kind> g_kinds;
         uint16_t g_uploadAt[2048] = {}; // the address of the upload each pair came from
@@ -401,8 +403,165 @@ namespace eyetoy::vu1
                      ((lower(1) == 0x100c0000u && lower(6) == 0x082c0308u) ||
                       (lower(1) == 0x100d0000u && lower(6) == 0x082d0308u)))
                 kind = Kind::Clip;
+            // The bursts: +1 "xtop vi1", +3 "xgkick vi1", +19 "rinit R, vf11x".
+            else if (pairs == 177 && lower(1) == 0x800106bcu && lower(3) == 0x80000efcu && lower(19) == 0x80005c3eu)
+                kind = Kind::Burst;
             if (kind != Kind::None)
                 g_kinds[hash] = kind;
+        }
+
+        // The sprites (particles: the frame-end program's entry +18, after its +1 has loaded the camera). Entry +1 keeps
+        // eight quadwords from TOP in registers: the projection (vf1..vf4, TOP+1..4), the viewport's scale and offset
+        // (vf5, vf6) and a size scale (TOP+7, times vf5: vf7). The registers stay between starts; kept here.
+        float g_spriteCamera[8][4] = {};
+
+        // Entry +18: sixteen sprites a batch. Sprite i: its centre at TOP+i, its size at TOP+16+i, its two UVs at
+        // TOP+32+2i and +33+2i, its colour at TOP+64+i. The centre projected (q = 1/w) to the screen, the size times q;
+        // the two corners centre - size and centre + size. Written as the GIF packet's five registers (RGBAQ, UV, XYZ2,
+        // UV, XYZ2) at TOP+129+5i, after the tag the game put at TOP+128, which is kicked. A sprite off the frustum
+        // (any of CLIPW's six) or more than 128 wide (the MAC sign of 128 - size.x) gets ADC on its second corner.
+        void sprites(uint32_t top)
+        {
+            const float(*r)[4] = g_spriteCamera;
+            const float *M[4] = {r[1], r[2], r[3], r[4]}, *scale = r[5], *offset = r[6];
+            float sizeScale[4];
+            for (int e = 0; e < 4; ++e)
+                sizeScale[e] = r[7][e] * scale[e];
+            for (uint32_t i = 0; i < 16; ++i)
+            {
+                const float *pos = vec(top + i), *size = vec(top + 16 + i);
+                float c[4];
+                for (int e = 0; e < 4; ++e)
+                    c[e] = clampF(M[0][e] * pos[0] + M[1][e] * pos[1] + M[2][e] * pos[2] + M[3][e] * pos[3]);
+                const float aw = std::fabs(c[3]);
+                const bool outside = std::fabs(c[0]) > aw || std::fabs(c[1]) > aw || std::fabs(c[2]) > aw;
+                const float q = c[3] != 0.0f ? 1.0f / c[3] : 0.0f;
+                float centre[4], half[4];
+                for (int e = 0; e < 4; ++e)
+                {
+                    centre[e] = clampF(c[e] * q * scale[e] + offset[e]);
+                    half[e] = clampF(size[e] * sizeScale[e] * q);
+                }
+                const uint32_t out = top + 129 + 5 * i;
+                std::memcpy(vec(out), vec(top + 64 + i), 16);
+                int32_t uv1[4], uv2[4], lo[4], hi[4];
+                for (int e = 0; e < 4; ++e)
+                {
+                    uv1[e] = ftoi(vec(top + 32 + 2 * i)[e], 4);
+                    uv2[e] = ftoi(vec(top + 33 + 2 * i)[e], 4);
+                    lo[e] = ftoi(clampF(centre[e] - half[e]), 4);
+                    hi[e] = ftoi(clampF(centre[e] + half[e]), 4);
+                }
+                const int32_t flags = (outside ? 1 : 0) + (128.0f - half[0] < 0.0f ? 128 : 0);
+                hi[3] = static_cast<int16_t>(flags + 32767); // MFIR: sign-extended; bit 15 (ADC) when any flag
+                std::memcpy(vec(out + 1), uv1, 16);
+                std::memcpy(vec(out + 2), lo, 16);
+                std::memcpy(vec(out + 3), uv2, 16);
+                std::memcpy(vec(out + 4), hi, 16);
+            }
+            kick(top + 128);
+        }
+
+        // The bursts (Rocket Rumble's fireworks: a 177-pair upload at 0). Entry +1 kicks the GIF packet at TOP + 256, as
+        // the frame-end program's +14. Entry +5 keeps two UVs (TOP+0, TOP+1, as FTOI4) and a spread (TOP+2) in
+        // registers. Entry +12 draws a burst of N = TOP+10.x sprites with the sprites' camera (above): sprite k's centre
+        // is base + (r - 1.5) * spread * scale, r three numbers of VU1's random register (seeded from TOP+9.x; the w
+        // carries over from the sprite before), base, colour, size and scale stepping per sprite (TOP+0/+1, +2/+3, +5/+6,
+        // +7/+8). Each sprite is the same five registers as sprites(), written from TOP+19 after the tag at TOP+18 (its
+        // NLOOP set to N with EOP), which is kicked. ADC: off the frustum, more than 160 wide, or a negative colour.
+        struct
+        {
+            int32_t uv1[4] = {}, uv2[4] = {};
+            float spread[4] = {};
+        } g_burst;
+
+        uint32_t g_random = 0x3F800000u; // VU1's R: 23 bits of a shift register under the exponent of 1.0
+        float randomNext()
+        {
+            const uint32_t x = (g_random >> 4) & 1, y = (g_random >> 22) & 1;
+            g_random = (((g_random << 1) ^ x ^ y) & 0x7FFFFFu) | 0x3F800000u;
+            float f;
+            std::memcpy(&f, &g_random, 4);
+            return f;
+        }
+
+        void burst(uint32_t top)
+        {
+            const float(*r)[4] = g_spriteCamera;
+            const float *M[4] = {r[1], r[2], r[3], r[4]}, *scale = r[5], *offset = r[6];
+            float sizeScale[4], base[4], colour[4], size[4], scaleK[4];
+            for (int e = 0; e < 4; ++e)
+            {
+                sizeScale[e] = r[7][e] * scale[e];
+                base[e] = vec(top)[e];
+                colour[e] = vec(top + 2)[e];
+                size[e] = vec(top + 5)[e];
+                scaleK[e] = vec(top + 7)[e];
+            }
+            const float *baseStep = vec(top + 1), *colourStep = vec(top + 3), *sizeStep = vec(top + 6),
+                        *scaleStep = vec(top + 8);
+            const uint32_t count = *word(top + 10) & 0xFFFF;
+            uint32_t seed;
+            std::memcpy(&seed, vec(top + 9), 4);
+            g_random = 0x3F800000u | (seed & 0x7FFFFFu);
+            float w;
+            std::memcpy(&w, &g_random, 4);
+            word(top + 18)[0] = (count & 0x7FFF) | 0x8000;
+            for (uint32_t k = 0; k < count; ++k)
+            {
+                float rnd[4];
+                rnd[0] = randomNext();
+                rnd[1] = randomNext();
+                rnd[2] = randomNext();
+                rnd[3] = w;
+                int32_t flags = 0, rgba[4];
+                for (int e = 0; e < 4; ++e)
+                {
+                    if (colour[e] < 0.0f || (colour[e] == 0.0f && std::signbit(colour[e])))
+                        flags += 128 >> e; // the MAC sign flags: x 128, y 64, z 32, w 16
+                    rgba[e] = ftoi(colour[e], 0);
+                }
+                float pos[4], c[4];
+                for (int e = 0; e < 4; ++e)
+                {
+                    const float offsetBy = clampF(clampF((rnd[e] - 1.5f) * g_burst.spread[e]) * scaleK[e]);
+                    if (e == 3)
+                        w = offsetBy;
+                    pos[e] = clampF(offsetBy + base[e]);
+                }
+                for (int e = 0; e < 4; ++e)
+                    c[e] = clampF(M[0][e] * pos[0] + M[1][e] * pos[1] + M[2][e] * pos[2] + M[3][e] * pos[3]);
+                const float aw = std::fabs(c[3]);
+                if (std::fabs(c[0]) > aw || std::fabs(c[1]) > aw || std::fabs(c[2]) > aw)
+                    flags += 1;
+                const float q = c[3] != 0.0f ? 1.0f / c[3] : 0.0f;
+                int32_t lo[4], hi[4];
+                float half[4];
+                for (int e = 0; e < 4; ++e)
+                {
+                    half[e] = clampF(clampF(size[e] * sizeScale[e]) * q);
+                    const float centre = clampF(c[e] * q * scale[e] + offset[e]);
+                    lo[e] = ftoi(clampF(centre - half[e]), 4);
+                    hi[e] = ftoi(clampF(centre + half[e]), 4);
+                }
+                if (160.0f - half[0] < 0.0f)
+                    flags += 128;
+                hi[3] = static_cast<int16_t>(flags + 32767);
+                const uint32_t out = top + 19 + 5 * k;
+                std::memcpy(vec(out), rgba, 16);
+                std::memcpy(vec(out + 1), g_burst.uv1, 16);
+                std::memcpy(vec(out + 2), lo, 16);
+                std::memcpy(vec(out + 3), g_burst.uv2, 16);
+                std::memcpy(vec(out + 4), hi, 16);
+                for (int e = 0; e < 4; ++e)
+                {
+                    base[e] = clampF(base[e] + baseStep[e]);
+                    colour[e] = clampF(colour[e] + colourStep[e]);
+                    size[e] = clampF(size[e] + sizeStep[e]);
+                    scaleK[e] = clampF(scaleK[e] + scaleStep[e]);
+                }
+            }
+            kick(top + 18);
         }
 
         void start(uint32_t pair)
@@ -431,6 +590,13 @@ namespace eyetoy::vu1
                 {
                     std::memcpy(g_mem + 16 * 128, g_mem + 16 * (f.top & 0x3FF), 16);
                     std::memcpy(g_mem + 16 * 512, g_mem + 16 * (f.top & 0x3FF), 16);
+                    for (uint32_t k = 0; k < 8; ++k)
+                        std::memcpy(g_spriteCamera[k], vec(f.top + k), 16);
+                    done = true;
+                }
+                else if (rel == 18)
+                {
+                    sprites(f.top);
                     done = true;
                 }
                 else if (rel == 14)
@@ -456,6 +622,28 @@ namespace eyetoy::vu1
             case Kind::Clip:
                 if (rel == 0 || rel == 2 || rel == 4)
                     done = litMesh(rel / 2 * 256);
+                break;
+            case Kind::Burst:
+                if (rel == 1)
+                {
+                    kick(f.top + 256);
+                    done = true;
+                }
+                else if (rel == 5)
+                {
+                    for (int e = 0; e < 4; ++e)
+                    {
+                        g_burst.uv1[e] = ftoi(vec(f.top)[e], 4);
+                        g_burst.uv2[e] = ftoi(vec(f.top + 1)[e], 4);
+                        g_burst.spread[e] = vec(f.top + 2)[e];
+                    }
+                    done = true;
+                }
+                else if (rel == 12)
+                {
+                    burst(f.top);
+                    done = true;
+                }
                 break;
             case Kind::None:
                 break;

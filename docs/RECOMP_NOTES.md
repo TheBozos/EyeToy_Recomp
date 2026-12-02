@@ -368,6 +368,41 @@ program start in both (Soccer Craze checked to 6,000 frames). In Wishi Washi the
 (`EYETOY_CAMERA_WAVE=160,120,3300-4200`) wipes the soap away and shows the camera picture under it, and the cleaned
 percentage rises. Soccer Craze draws its street, the ball, the HUD and the score screen.
 
+### The other eight mini-games, sprites and bursts (2026-12-03)
+
+The walks in `tools/pads` go one RIGHT further each: Boxing Chump (4), UFO Juggler (5), Slap Stream (6), Plate Spinner
+(7), Disco Stars (8), Ghost Catcher (9), Mirror Time (10), Rocket Rumble (11). Boxing Chump, Plate Spinner, Ghost
+Catcher and Mirror Time needed nothing new. The others needed three things.
+
+**Sprites: the frame-end program's entry +18** (UFO Juggler, Slap Stream; `sprites()` in `runtime/eyetoy_vu1.cpp`).
+Entry +1 loads eight quadwords into VU1's registers: the projection (TOP+1..4), the viewport's scale and offset (TOP+5,
++6) and a size scale (TOP+7, times the viewport scale). It was answered as a copy of TOP+0 only. Now it also keeps them
+for the programs after it. Entry +18 draws sixteen sprites a batch: a centre (TOP+i), a size (TOP+16+i), two UVs
+(TOP+32+2i, +33+2i) and a colour (TOP+64+i). The centre is projected, the size multiplied by 1/w, and the two corners are
+written as RGBAQ, UV, XYZ2, UV, XYZ2 after the tag the game left at TOP+128, which is kicked. A sprite gets ADC when
+CLIPW flags it or it is more than 128 wide. Slap Stream's clouds are these sprites; they were missing before.
+
+**Bursts: a 177-pair program at 0** (Rocket Rumble; `burst()`). Entry +1 kicks TOP+256; +5 keeps two UVs and a spread;
++12 draws TOP+10.x sprites in one packet (the tag at TOP+18, its NLOOP written by the program). Sprite k's centre is
+base + (r - 1.5) * spread * scale. r is three draws of VU1's random register (RINIT from TOP+9.x, RNEXT: the 23-bit
+shift register under 1.0's exponent, bits 4 and 22 fed back), and its w carries over from the sprite before. Base,
+colour, size and scale step per sprite. ADC: CLIPW, wider than 160, or a negative colour (the MAC sign flags). The
+countdown and title sparks are these bursts.
+
+**Disco Stars' dialogue** opens as `..\data\boogiedown\dialogue\\ENGLISH_US\251.MIH` (two separators). WADLINK's
+answer did not find it, and MSTR61D later read its stream with a size of -1: the engine refused a `memcpy` of
+0xFFFFFFFF bytes (sysclib 12, from 0x4f17c). Repeated separators are now collapsed in `runtime/eyetoy_wad.cpp`, and the
+game plays through to its game over.
+
+**Open: streamed music.** MSTR61D keeps its stream files in a table of 0xa4-byte entries (at `*(0x7b5a4)`, count
+`0x628bc`: the id, the name at +0x1c, open at +0x9e, the fd at +0xa0). `SOUND_PlayStream` finds a file by id
+(0x4d6c4). In the hub and Disco Stars the table was empty when the game asked for ids 2 and 3, though the hub opens
+`Hub_Music.MIH`/`.MIB` through WADLINK. The only registration seen is the banks' (0x58b2c: `SOUND_GetFileInfo`, then
+0x58830). How the EE registers its music is to be found.
+
+Mirror Time's flips show black around the camera picture as it narrows; whether the console shows black there is not
+checked.
+
 ## The window build: sound and controls (2026-12-02)
 
 `eyetoy` plays in real time (BozoEngine's FramePacer holds each game frame to the field rate), sends the mixer's output

@@ -57,6 +57,8 @@ namespace eyetoy
                 p = p.substr(0, semi);
             for (char &c : p)
                 c = c == '\\' ? '/' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            // Disco Stars names its dialogue "..\data\boogiedown\dialogue\\ENGLISH_US\251.MIH": one folder, two separators.
+            p.erase(std::unique(p.begin(), p.end(), [](char a, char b) { return a == '/' && b == '/'; }), p.end());
             // The game names its files from its own folder: "..\data\LoadingWorld\loading_icon.etc" is DATA/LOADINGWORLD/...
             for (;;)
             {

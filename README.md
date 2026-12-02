@@ -45,8 +45,12 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | The intro movie, decoded natively | Beat Freak: the dancers, skinned natively |
 | ![Kung Foo: round 1, the pagodas and the ninjas](docs/screenshots/kungfoo_round1.png) | ![Wishi Washi: the test camera's picture wiped clean](docs/screenshots/wishiwashi_wipe.png) |
 | Kung Foo: round 1 | Wishi Washi: wiping with the simulated camera |
-| ![Soccer Craze: the ball between the buildings](docs/screenshots/soccercraze_ball.png) | |
-| Soccer Craze: the ball in play | |
+| ![Soccer Craze: the ball between the buildings](docs/screenshots/soccercraze_ball.png) | ![Boxing Chump: round 1, the robot and the crowd](docs/screenshots/boxingchump_round1.png) |
+| Soccer Craze: the ball in play | Boxing Chump: round 1 |
+| ![Slap Stream: the clouds, drawn as sprites](docs/screenshots/slapstream_clouds.png) | ![Disco Stars: the dancer under the lights](docs/screenshots/discostars_dance.png) |
+| Slap Stream: the clouds are VU1 sprites | Disco Stars |
+| ![Rocket Rumble: the countdown in a firework burst](docs/screenshots/rocketrumble_countdown.png) | |
+| Rocket Rumble: a firework burst (VU1's random register) | |
 
 | Milestone | |
 |---|:---:|
@@ -54,15 +58,16 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Whole program recompiled by bozo-recomp: 7,767 functions, no untranslated instruction (the executable keeps its symbols) | ✅ |
 | Headless runner (`eyetoy-headless`) linked against BozoEngine 0.7.5 | ✅ |
 | The game's files read natively from `DATA.WAD` on your disc (WADLINK's protocol answered) | ✅ |
-| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc: effects and the mini-games' music play | ✅ |
+| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc: effects and Beat Freak's music play | ✅ |
 | Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
-| Mini-games reached and drawn so far: Beat Freak, Kung Foo, Wishi Washi, Soccer Craze (scripted walks in `tools/pads`) | 🔧 |
+| All twelve mini-games reached and drawn: Beat Freak, Kung Foo, Wishi Washi, Soccer Craze, Boxing Chump, UFO Juggler, Slap Stream, Plate Spinner, Disco Stars, Ghost Catcher, Mirror Time, Rocket Rumble (scripted walks in `tools/pads`; played with the pad and a simulated camera, not by hand) | ✅ |
 | The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
 | Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
 | Drawing: the 3D (VU1's programs answered natively): models, the logo, the mascot | ✅ |
 | Drawing: render-to-texture (Beat Freak's fade-in shockwave over the previous frame), reproducible hidden-window captures | ✅ |
 | Drawing: skinned models (Beat Freak's dancers: VU1's skinning answered natively) | ✅ |
-| Drawing: particles, the remaining effects | 🔧 |
+| Drawing: particles (VU1's sprite and burst programs answered natively) | ✅ |
+| Sound: streamed music (`.MIB`) in every game (the hub's music is opened but never found by the sound driver) | 🔧 |
 | Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart | ✅ |
