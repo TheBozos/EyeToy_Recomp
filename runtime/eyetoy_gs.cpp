@@ -117,6 +117,7 @@ namespace eyetoy::gs
             uint64_t stamp = 0;
         };
         std::unordered_map<uint64_t, Cached> g_textures;
+        uint64_t g_frame = 0; // the frames begun (texture dumps)
 
         uint32_t expand16(uint32_t c)
         {
@@ -192,6 +193,28 @@ namespace eyetoy::gs
                 }
             c.texture = t;
             c.stamp = stamp;
+            // EYETOY_DUMP_TEXTURES=<frame>:<folder>: that frame's decoded textures as PAM files (RGBA, alpha doubled
+            // from the GS's 0x80), named by TEX0 (study).
+            static const char *dump = std::getenv("EYETOY_DUMP_TEXTURES");
+            if (dump && g_frame == std::strtoull(dump, nullptr, 0))
+                if (const char *dir = std::strchr(dump, ':'))
+                {
+                    char name[512];
+                    std::snprintf(name, sizeof(name), "%s/tex_%016llx.pam", dir + 1, static_cast<unsigned long long>(tex0));
+                    if (FILE *f = std::fopen(name, "wb"))
+                    {
+                        std::fprintf(f, "P7%cWIDTH %u%cHEIGHT %u%cDEPTH 4%cMAXVAL 255%cTUPLTYPE RGB_ALPHA%cENDHDR%c", 10, tw, 10, th,
+                                     10, 10, 10, 10, 10);
+                        for (uint32_t px : t->rgba)
+                        {
+                            const uint32_t a = std::min<uint32_t>((px >> 24) * 2, 255);
+                            const uint8_t b4[4] = {static_cast<uint8_t>(px), static_cast<uint8_t>(px >> 8),
+                                                   static_cast<uint8_t>(px >> 16), static_cast<uint8_t>(a)};
+                            std::fwrite(b4, 1, 4, f);
+                        }
+                        std::fclose(f);
+                    }
+                }
             return t;
         }
 
@@ -307,9 +330,38 @@ namespace eyetoy::gs
             g_batch.vertices.push_back(v);
         }
 
+        // Render-to-texture is not drawn yet: the frame buffers shown (the last primitive's FRAME of each frame: the
+        // game ends its frames with the 2D over the screen) are learnt; a primitive drawn into another buffer is left
+        // out (its target remembered), and so is one whose texture lies in such a target (it would sample nothing).
+        std::vector<uint32_t> g_screenFbps, g_targetFbps; // FRAME's FBP in blocks
+        uint32_t g_lastFbp = 0;
+        uint64_t g_targetDraws = 0;
+
+        bool inTarget(uint32_t tbp)
+        {
+            for (uint32_t t : g_targetFbps)
+                if (tbp >= t && tbp < t + 0x800)
+                    return true;
+            return false;
+        }
+
         void emit(const GsVertex *v, uint32_t type, uint64_t attrs)
         {
             const Context &c = g_s.ctx[(attrs >> 9) & 1];
+            const uint32_t fbp = static_cast<uint32_t>(c.frame & 0x1FF) * 32;
+            g_lastFbp = fbp;
+            if (!g_screenFbps.empty() && std::find(g_screenFbps.begin(), g_screenFbps.end(), fbp) == g_screenFbps.end())
+            {
+                if (std::find(g_targetFbps.begin(), g_targetFbps.end(), fbp) == g_targetFbps.end())
+                    g_targetFbps.push_back(fbp);
+                ++g_targetDraws;
+                return;
+            }
+            if (((attrs >> 4) & 1) && inTarget(static_cast<uint32_t>(c.tex0 & 0x3FFF)))
+            {
+                ++g_targetDraws;
+                return;
+            }
             if (type == 0 || type == 7) // points: none of the game's visible pictures (counted)
             {
                 ++g_counts.skipped;
@@ -544,6 +596,7 @@ namespace eyetoy::gs
         screen.depthMax = g_depthMax;
         r.beginFrame(screen);
         g_inFrame = true;
+        ++g_frame;
         g_batch.key = ~0ull;
         g_batch.texture.reset();
         g_batch.vertices.clear();
@@ -603,6 +656,8 @@ namespace eyetoy::gs
     void endFrame()
     {
         flush();
+        if (std::find(g_screenFbps.begin(), g_screenFbps.end(), g_lastFbp) == g_screenFbps.end() && g_screenFbps.size() < 4)
+            g_screenFbps.push_back(g_lastFbp);
         const uint64_t sc = g_s.ctx[0].scissor;
         const float w = float(((sc >> 16) & 0x7FF) + 1), h = float(((sc >> 48) & 0x7FF) + 1);
         if (w >= 256.0f && w <= 1024.0f && h >= 200.0f && h <= 1024.0f)

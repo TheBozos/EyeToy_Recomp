@@ -255,6 +255,32 @@ namespace eyetoy::vu1
             }
         }
 
+        // XGKICK as data: the GIF packet at a quadword of VU1's memory (its tags to the one with EOP, wrapping at 1024
+        // quadwords) to the GIF translator.
+        void kick(uint32_t at)
+        {
+            std::vector<uint8_t> packet;
+            uint32_t q = at & 0x3FF;
+            for (int tags = 0; tags < 64; ++tags)
+            {
+                uint64_t lo;
+                std::memcpy(&lo, g_mem + 16 * q, 8);
+                const uint32_t nloop = lo & 0x7FFF, flg = (lo >> 58) & 3, nreg = (lo >> 60) ? static_cast<uint32_t>(lo >> 60) : 16;
+                const uint32_t size = flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
+                for (uint32_t k = 0; k <= size && packet.size() < 16384 * 4; ++k)
+                    packet.insert(packet.end(), g_mem + 16 * ((q + k) & 0x3FF), g_mem + 16 * ((q + k) & 0x3FF) + 16);
+                q = (q + 1 + size) & 0x3FF;
+                if ((lo >> 15) & 1) // EOP
+                    break;
+            }
+            eyetoy::gs::packets(packet.data(), packet.size());
+        }
+
+        // The end of the frame's program (0, 129 pairs; uploaded after the frame's 3D, with BASE 0 and OFFSET 384): entry
+        // 1 takes the nine quadwords unpacked at TOP and stores the first at 128 and 512 (for the programs after it);
+        // entry 14 kicks the two quadwords unpacked at TOP + 256 (a GIF packet) as they are.
+        uint64_t g_frameEndImage = 0;
+
         // The images answered so far: a hash of the upload and the program's entry.
         uint64_t g_litMeshImage = 0, g_cullImage = 0, g_clipImage = 0;
 
@@ -275,6 +301,9 @@ namespace eyetoy::vu1
             if (at == 0 && pairs >= 150 && g_micro[0] == 0x40000006u && g_micro[2] == 0x10020000u &&
                 g_micro[12] == 0x08220308u)
                 g_litMeshImage = hash;
+            // The end of the frame's program: pair 1 "xtop vi1" (0x800106bc), pair 16 "xgkick vi1" (0x80000efc).
+            if (at == 0 && pairs == 129 && g_micro[2] == 0x800106bcu && g_micro[32] == 0x80000efcu)
+                g_frameEndImage = hash;
             // The back-face cull pass (302, 230 pairs; entries 302 / 305 / 308 for the batch at 0 / 256 / 512): cull()
             // above. Pair 302 "iaddiu vi2, vi0, 0", 303 "b 312".
             if (at == 302 && pairs >= 230 && g_micro[604] == 0x10020000u && g_micro[606] == 0x40000008u)
@@ -306,10 +335,24 @@ namespace eyetoy::vu1
             // The lit mesh: entries 0, 2, 4 (batches at 0, 256, 512): its first pairs say which upload it is.
             if (image && image == g_litMeshImage && (pair == 0 || pair == 2 || pair == 4))
                 done = litMesh(pair * 128);
-            // The passes before the lit mesh go on into it (their last pair: an upload "b 6"), on the same batch.
-            if (image && image == g_cullImage && (pair == 302 || pair == 305 || pair == 308))
+            if (image && image == g_frameEndImage && (pair == 1 || pair == 14))
             {
-                const uint32_t batch = (pair - 302) / 3 * 256;
+                if (pair == 1)
+                {
+                    std::memcpy(g_mem + 16 * 128, g_mem + 16 * (f.top & 0x3FF), 16);
+                    std::memcpy(g_mem + 16 * 512, g_mem + 16 * (f.top & 0x3FF), 16);
+                }
+                else
+                    kick(f.top + 256);
+                done = true;
+            }
+            // The passes before the lit mesh go on into it (their last pair: an upload "b 6"), on the same batch.
+            // The cull image is also uploaded 532 pairs higher (entries 834 / 837 / 840, the same batches): the same
+            // answer (its relocated end is patched the same way into a drawing program).
+            if (image && image == g_cullImage &&
+                (pair == 302 || pair == 305 || pair == 308 || pair == 834 || pair == 837 || pair == 840))
+            {
+                const uint32_t batch = ((pair >= 834 ? pair - 834 : pair - 302) / 3) * 256;
                 cull(batch);
                 done = litMesh(batch);
             }

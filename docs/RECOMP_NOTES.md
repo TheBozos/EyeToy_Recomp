@@ -264,7 +264,8 @@ memory dumps).
 | back-face cull (302, 230 pairs) | 302 / 305 / 308 | sets ADC on the strip triangles facing away from the eye (774); its last pair is patched by a one-pair upload "b 6" into the lit mesh, which then draws the batch | `cull` (the geometric test: its vi9 / vi10 signs are left by other programs) then `litMesh` |
 | clip pass (149: 154 pairs in the hub, 254 in the mini-games) | 149 / 151 / 153 | ADC on triangles outside the frustum; the 254-pair form clips crossing triangles with a routine at 425 that kicks them; patched into the lit mesh the same way | `litMesh` (the GPU clips) |
 | skinning (681) | 681 / 683 / 685 | blends each vertex by four matrices with its weights, normalises the normal, writes back into VU memory (no kick) | not yet |
-| particles (0, 129 / 177 pairs, uploaded last each frame) | 1 / 14 (TOPS double buffer) | | not yet |
+| end of frame (0, 129 pairs, uploaded after the 3D; BASE 0, OFFSET 384) | 1 / 14 | 1: the nine quadwords unpacked at TOP, the first stored at 128 and 512; 14: kicks the two quadwords at TOP + 256 (a GIF packet) as they are | the same stores; `kick` (XGKICK as data: the packet's tags to EOP) |
+| the cull image again, 532 pairs higher | 834 / 837 / 840 | the same code on the same batches; its relocated end is patched into a drawing program not seen yet (the medallions' reflective pass) | as the cull (the medallions' edges look noisy: their reflection coordinates are not computed yet) |
 
 **The VIF fill (the fix that brought most of the 3D):** the game writes its vertices' colours with STCYCL CL 0, WL 1
 and a masked UNPACK: every write a fill from ROW / COL, no data read. Decoding CL 0 as 1 read the fill's vectors from the
@@ -273,9 +274,12 @@ equations (C = 2) below 0x80 blend by FIX (the vertices carry it as their alpha)
 blend is kept, as the game's sprites drawn that way show. TEST's NOTEQUAL against 0 is an alpha test.
 
 The Z buffer is Z32 (ZBUF PSM 0): the 3D's Z runs to 2^32, so the renderer's depth range follows ZBUF's format. CT24
-uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: the hub's 3D (the EyeToy Play logo, the mascot,
-the buttons' rings) and Beat Freak's models draw. Not yet: the particles (entries 1 / 14), the skinning pass (681, seen
-in some scenes), and the hub's later environment-mapped draws (entries 834 / 837 / 840).
+uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: every program start in the hub and Beat Freak is
+answered; the hub's 3D (the EyeToy Play logo, the mascot, the buttons, the medallions) and Beat Freak's models draw. Not
+yet: the skinning pass (681, seen in some scenes), the medallions' reflective pass, render-to-texture (draws into a
+frame buffer that is not shown, learnt as the last primitive's FRAME of each frame, are left out, and so are draws
+sampling such a target). `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
+portraits decode right).
 
 ## Stages
 
