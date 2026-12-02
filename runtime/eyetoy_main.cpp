@@ -12,6 +12,9 @@
 #include "eyetoy_functions.h"
 #include "eyetoy_port.h"
 #ifdef EYETOY_WITH_WINDOW
+#include "bozo/app/audio_device.h"
+#include "bozo/app/device_pad.h"
+#include "bozo/app/frame_pacer.h"
 #include "bozo/app/window.h"
 #endif
 #include <algorithm>
@@ -33,6 +36,7 @@ int main(int argc, char **argv)
     options.advanceLibrariesWhileStalled = true;
     options.gameTag = "SCUS-97319"; // a save state loads only into EyeToy: Play
     std::string wav, dumpRam;
+    bool mute = false, framesGiven = false; // --mute: no sound through the speakers (a hidden window is always muted)
 #ifdef EYETOY_WITH_WINDOW
     bozo::app::WindowOptions windowOptions;
     windowOptions.title = "EyeToy: Play - BozoEngine";
@@ -58,7 +62,12 @@ int main(int argc, char **argv)
     {
         const std::string a = argv[i];
         if (a == "--frames" && i + 1 < argc)
+        {
             options.frames = std::stoul(argv[++i]);
+            framesGiven = true;
+        }
+        else if (a == "--mute")
+            mute = true;
         else if (a == "--pad-script" && i + 1 < argc)
             options.padScript = argv[++i];
         else if (a == "--card-dir" && i + 1 < argc)
@@ -94,11 +103,23 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "Usage: eyetoy-headless [--frames N] [--elf FILE] [--iso FILE] [--card-dir DIR]\n"
                                  "                       [--pad-script FILE] [--wav FILE] [--out FILE] [--profile-io] [--quiet]\n"
-                                 "                       [--dump-ram FILE] [--load-state FILE] [--save-state FILE --save-state-at N]\n");
+                                 "                       [--dump-ram FILE] [--load-state FILE] [--save-state FILE --save-state-at N]\n"
+                                 "eyetoy (the window): also [--hidden] [--mute]; it plays in real time with sound and controllers\n");
             return a == "--help" ? 0 : 2;
         }
     }
-    options.realTime = false;
+#ifdef EYETOY_WITH_WINDOW
+    // The window plays: in real time (held to the game's rate), with sound and the PC's controllers, until it is
+    // closed. A hidden window (captures, tests) runs as fast as it goes and makes no sound.
+    const bool playing = !windowOptions.hidden;
+    if (windowOptions.hidden)
+        mute = true;
+    if (!framesGiven && playing)
+        options.frames = 0;
+#else
+    const bool playing = false;
+#endif
+    options.realTime = playing;
     bozo::host::FreeHost host(options);
     bozo::ee::Dispatcher d(host);
     eyetoy::setLibraries(&host.libraries());
@@ -112,8 +133,20 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "%s\n", error.c_str());
         return 2;
     }
+#ifdef EYETOY_WITH_WINDOW
+    bozo::app::FramePacer pacer;
+    pacer.setPaced(playing && !std::getenv("EYETOY_UNPACED"));
+    bozo::app::DevicePad devices;
+    bozo::app::AudioDevice audio;
+    if (playing && options.padScript.empty())
+        host.libraries().pad.input = &devices; // keyboard and gamepads (the engine's input.ini)
+#endif
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
+#ifdef EYETOY_WITH_WINDOW
+        if (playing)
+            pacer.frameEnd();
+#endif
         eyetoy::traceRpc(f);
         if (f % 60 == 0)
             std::printf("[eyetoy] frame=%llu pc=%x cycles=%llu\n", (unsigned long long)f, ctx->pc,
@@ -129,10 +162,18 @@ int main(int argc, char **argv)
     {
         if (recording.isOpen())
             recording.write(pcm, count);
+#ifdef EYETOY_WITH_WINDOW
+        if (playing && !mute)
+            audio.push(pcm, count);
+#endif
     };
     uint64_t frames = 0;
     auto run = [&]() -> int
     {
+#ifdef EYETOY_WITH_WINDOW
+        if (playing && !mute)
+            audio.open();
+#endif
         try
         {
             frames = host.run();
@@ -150,7 +191,7 @@ int main(int argc, char **argv)
     game.run = run;
     game.stop = [&] { host.requestStop(); };
     game.framesEnded = [&] { return host.framesEnded(); };
-    if (const int r = bozo::app::runWindow(windowOptions, game, nullptr); r != 0)
+    if (const int r = bozo::app::runWindow(windowOptions, game, &devices); r != 0)
         return r;
 #else
     if (const int r = run(); r != 0)

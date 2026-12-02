@@ -28,7 +28,8 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 **Early bring-up: the menus and much of the 3D draw.** The game boots through its IOP set-up, sound driver and file
 system, plays past the intro movies (not decoded yet: each ends at once) and reaches the **main menu** with a simulated
 camera. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo, the mascot, the mini-games' models) are drawn
-natively from the game's own display lists, VU1's programs answered in C++; particles and some effects are next. There is no sound in the window build yet.
+natively from the game's own display lists, VU1's programs answered in C++. The window build plays with sound and the
+PC's keyboard or gamepad; the menus themselves are made for the camera (a moving test camera and the PC's webcam are next).
 
 ### Screenshots
 
@@ -47,14 +48,14 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Whole program recompiled by bozo-recomp: 7,767 functions, no untranslated instruction (the executable keeps its symbols) | ✅ |
 | Headless runner (`eyetoy-headless`) linked against BozoEngine 0.7.5 | ✅ |
 | The game's files read natively from `DATA.WAD` on your disc (WADLINK's protocol answered) | ✅ |
-| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc; sound banks load, untested for sound | 🔧 |
+| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc: effects and the mini-games' music play | ✅ |
 | Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
 | The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
 | Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
 | Drawing: the 3D (VU1's programs answered natively): models, the logo, the mascot | ✅ |
 | Drawing: particles, skinned models, the remaining effects | 🔧 |
 | Movies (the intro, the hub's): decoded natively | ⏳ |
-| Window build (`eyetoy`): the picture, hidden-window captures; sound and the PC's controller next | 🔧 |
+| Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: moving test pictures, a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |

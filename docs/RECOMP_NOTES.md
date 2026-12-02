@@ -291,6 +291,16 @@ transparent blended layer (PRIM 0x4c, alpha about 10%). The shards look like the
 PC's depth buffer (the game's Z is 32-bit) and the reflection pass not being textured. The console's own picture of
 these screens is needed to settle it.
 
+## The window build: sound and controls (2026-12-02)
+
+`eyetoy` plays in real time (BozoEngine's FramePacer holds each game frame to the field rate), sends the mixer's output
+(the compiled sound driver's, 48 kHz stereo) to the PC's audio device, and reads the PC's keyboard and gamepads
+(`bozo::app::DevicePad`, BozoEngine's input.ini) as the PS2's pad, unless a pad script is given. `--mute` keeps it
+silent; `--hidden` (captures, tests) is always muted and unpaced. A headless recording (`--wav`) of the hub walk into Beat
+Freak: the hub's sound effects come in short bursts, and Beat Freak's music plays (about 7,000 RMS); the hub is otherwise
+silent (whether it has background music to stream is to be checked). The menus are made for the camera: with a pad the
+game's own pad support moves through them (the hub walk's CROSS presses).
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
