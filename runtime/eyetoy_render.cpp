@@ -244,6 +244,40 @@ namespace eyetoy
             bozo::port::frameEnd(rt, ctx);
         }
 
+        // The particles' VU0 microprogram (VCALLMS 0 from CParticlePacket::Update 0x313790; its microcode, 84 pairs, is
+        // uploaded every frame by CParticleManager::Update's VIF0 chain from .vutext at 0x329c68). Over VU0's data memory,
+        // with f the quadword at 144, for the 16 particles k (four passes of four) and the 8 quadwords j:
+        //   out2[112 + k] = A[48 + k] * f + B[16 + k]
+        //   out1[96 + k]  = out2 * f + C[0 + k] + D[64 + k]
+        //   out3[128 + j] = E[80 + j] + F[32 + j]
+        // then vf1..vf31 = the quadwords 96..126 (the EE reads them back), the integer registers left as the
+        // microcode leaves them. The same values, per component, on the PC's floats.
+        void vu0Particles(uint8_t *, R5900Context *ctx, Runtime *rt)
+        {
+            float *mem = reinterpret_cast<float *>(rt->memory.vu0Data());
+            auto q = [&](uint32_t i) { return mem + 4 * (i & 0xFF); };
+            const float *f = q(144);
+            for (uint32_t k = 0; k < 16; ++k)
+            {
+                float out2[4], out1[4];
+                for (int e = 0; e < 4; ++e)
+                {
+                    out2[e] = q(48 + k)[e] * f[e] + q(16 + k)[e];
+                    out1[e] = (out2[e] * f[e] + q(0 + k)[e]) + q(64 + k)[e];
+                }
+                std::memcpy(q(112 + k), out2, 16);
+                std::memcpy(q(96 + k), out1, 16);
+            }
+            for (uint32_t j = 0; j < 8; ++j)
+                for (int e = 0; e < 4; ++e)
+                    q(128 + j)[e] = q(80 + j)[e] + q(32 + j)[e];
+            for (int r = 1; r < 32; ++r)
+                std::memcpy(ctx->vu0_vf[r].f, q(96 + r - 1), 16);
+            const uint32_t vi[16] = {0, 127, 64, 80, 32, 16, 112, 128, 88, 40, 128, 0, 0, 0, 0, 0};
+            for (int r = 1; r < 11; ++r)
+                ctx->vi[r] = vi[r];
+        }
+
         // DmaSync::Sync_Vu1_Gif_GS() 0x124fc0: spins until VU1 is idle (VPU-STAT bit 8, cfc2 $29), the GIF's paths are
         // idle (GIF_STAT & 0x1f000fc0) and the GS's FIFO is empty (CSR bits 14-15), counting the spins at 0x3c3f70..78.
         // No VU1, GIF or GS is modelled: a transfer the game starts is complete for the native renderer as it is
@@ -254,12 +288,15 @@ namespace eyetoy
         }
     } // namespace
 
+    uint64_t gameFrames() { return g_frames; }
+
     void installRender(Runtime &rt, bozo::port::Registry &r)
     {
         g_ram = rt.memory.ram();
         g_spr = rt.memory.scratchpad();
         r.registerFunction(0x124fc0, syncVu1GifGs); // DmaSync::Sync_Vu1_Gif_GS
         r.registerFunction(0x1253c0, kickDma);      // DmaSync::KickDMA
+        r.vu0Program(0, vu0Particles);              // the particles' VU0 microprogram (VCALLMS 0)
         auto &renderer = bozo::render::Renderer::instance();
         renderer.setEnabled(true);
         renderer.setPresentsAlone(true);

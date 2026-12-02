@@ -22,6 +22,8 @@ namespace eyetoy
     void installCamera(Runtime &rt, bozo::port::Registry &registry);
     // The game's renderer, native (runtime/eyetoy_render.cpp).
     void installRender(Runtime &rt, bozo::port::Registry &registry);
+    // The game frames drawn so far (DmaSync::KickDMA's).
+    uint64_t gameFrames();
     // Where the game is: the worlds and the hub screens as they change (runtime/eyetoy_trace.cpp).
     void installTrace(bozo::port::Registry &registry);
     // The movies, at the game's movie API (runtime/eyetoy_movie.cpp).

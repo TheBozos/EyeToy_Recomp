@@ -16,6 +16,7 @@
 #include "eyetoy_port.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -121,8 +122,8 @@ namespace eyetoy
             ret(ctx, 0);
         }
 
-        // An attached sceImage (+4 width, +8 height, +0x14 the pixels: 16 bits each for the game's images) filled
-        // with one value: the IPU writes them in macroblock order, which a uniform picture does not depend on.
+        // An attached sceImage (+4 width, +8 height, +0x14 the pixels: 16 bits each, row by row, as Vision reads them:
+        // image_count_rect16 0x13c160 takes data + (y * width + x) * 2) filled with one value.
         void fill16(uint32_t image, uint16_t value)
         {
             if (!image)
@@ -133,6 +134,47 @@ namespace eyetoy
             uint8_t *p = g_ram + (data & 0x1FFFFFFu);
             for (uint32_t i = 0; i < w * h; ++i)
                 std::memcpy(p + i * 2, &value, 2);
+        }
+
+        // A rectangle of an image (clipped to it) set to one value.
+        void rect16(uint32_t image, int x0, int y0, int w, int h, uint16_t value)
+        {
+            if (!image)
+                return;
+            const int iw = static_cast<int>(rd32(image + 4)), ih = static_cast<int>(rd32(image + 8));
+            const uint32_t data = rd32(image + 0x14);
+            if (!data || iw > 1024 || ih > 1024)
+                return;
+            uint8_t *p = g_ram + (data & 0x1FFFFFFu);
+            for (int y = std::max(y0, 0); y < std::min(y0 + h, ih); ++y)
+                for (int x = std::max(x0, 0); x < std::min(x0 + w, iw); ++x)
+                    std::memcpy(p + (y * iw + x) * 2, &value, 2);
+        }
+
+        // EYETOY_CAMERA_WAVE=x,y[,from-to]: the synthetic picture's "hand": a bright 40 x 40 square at camera pixel
+        // (x, y) of the 320 x 240 picture, swinging 16 pixels side to side every camera frame, between game frames
+        // from and to (always without them). What the game's motion buttons take for a wave over them.
+        struct Wave
+        {
+            bool on = false;
+            int x = 0, y = 0;
+            uint32_t from = 0, to = ~0u;
+        };
+        const Wave &wave()
+        {
+            static const Wave w = [] {
+                Wave v;
+                if (const char *e = std::getenv("EYETOY_CAMERA_WAVE"))
+                {
+                    unsigned from = 0, to = ~0u;
+                    const int n = std::sscanf(e, "%d,%d,%u-%u", &v.x, &v.y, &from, &to);
+                    v.on = n >= 2;
+                    if (n == 4)
+                        v.from = from, v.to = to;
+                }
+                return v;
+            }();
+            return w;
         }
 
         // ov519VideoStream::acquire(this) 0x15c410: the newest frame into the attached images; its number, or -1
@@ -147,10 +189,17 @@ namespace eyetoy
             }
             const uint32_t frame = rd32(self + 0x0c) + 1;
             wr32(self + 0x0c, frame);
-            // The synthetic picture: an even mid grey (Y 128, Cr / Cb 128: no colour), nothing moving.
+            // The synthetic picture: an even mid grey (Y 128, Cr / Cb 128: no colour), and the wave's hand when asked.
             fill16(rd32(self + 0x18), 128);
             fill16(rd32(self + 0x1c), 128);
             fill16(rd32(self + 0x20), 128);
+            const Wave &w = wave();
+            const uint64_t now = gameFrames();
+            if (w.on && now >= w.from && now <= w.to)
+            {
+                const int swing = (frame & 1) ? 16 : -16; // every frame: the motion buttons fill as long as they see motion
+                rect16(rd32(self + 0x18), w.x - 20 + swing, w.y - 20, 40, 40, 235);
+            }
             if (trace() && (frame <= 2 || frame % 600 == 0))
                 std::printf("[eyetoy:camera] frame %u (images %x %x %x)\n", frame, rd32(self + 0x18),
                             rd32(self + 0x1c), rd32(self + 0x20));

@@ -79,6 +79,19 @@ namespace eyetoy
             std::fflush(stdout);
             PlayMovie__8HubWorldFQ28HubWorld5Movie_0x2ed810(rdram, ctx, rt);
         }
+        // Vision::image_count_rect16(image, x, y, w, h) 0x13c160: the motion pixels in a button's rectangle
+        // (EYETOY_TRACE_MOTION=1: each non-zero count, with its rectangle; observation only).
+        void countRect(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            static const bool on = std::getenv("EYETOY_TRACE_MOTION") != nullptr;
+            const int x = static_cast<int>(ctx->r[5].uw[0]), y = static_cast<int>(ctx->r[6].uw[0]),
+                      w = static_cast<int>(ctx->r[7].uw[0]), h = static_cast<int>(ctx->r[8].uw[0]);
+            image_count_rect16__6VisionFR10sceImage16iiii_0x13c160(rdram, ctx, rt);
+            static uint64_t calls = 0;
+            if (on && (ctx->r[2].sw[0] != 0 || (++calls % 600) == 0))
+                std::printf("[eyetoy:motion] frame %llu rect (%d, %d, %d x %d): %d%c", static_cast<unsigned long long>(gameFrames()),
+                            x, y, w, h, ctx->r[2].sw[0], 10);
+        }
     } // namespace
 
     // EYETOY_TRACE_THREADS=n: every n frames, each thread: its state, its wait and where it is.
@@ -105,5 +118,6 @@ namespace eyetoy
         r.registerFunction(0x2ed1f0, fadeToScreen);            // HubWorld::FadeToScreen
         r.registerFunction(0x30e510, startPlayMovie);          // StartWorld::PlayMovie
         r.registerFunction(0x2ed810, hubPlayMovie);            // HubWorld::PlayMovie
+        r.registerFunction(0x13c160, countRect);               // Vision::image_count_rect16
     }
 } // namespace eyetoy

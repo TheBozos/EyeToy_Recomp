@@ -57,7 +57,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Movies (the intro, the hub's): decoded natively | ⏳ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
-| The camera: moving test pictures, a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
+| The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
+| The camera: a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |
 | Save states, player release | ⏳ |
 | Linux build | ⏳ |

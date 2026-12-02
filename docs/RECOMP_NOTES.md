@@ -301,6 +301,25 @@ Freak: the hub's sound effects come in short bursts, and Beat Freak's music play
 silent (whether it has background music to stream is to be checked). The menus are made for the camera: with a pad the
 game's own pad support moves through them (the hub walk's CROSS presses).
 
+## Waving at the game: the moving test camera (2026-12-02)
+
+The camera images are row-major 16-bit pixels (Vision's `image_count_rect16` 0x13c160 reads `data + (y * width + x) * 2`),
+not mirrored. `Vision::Update` 0x13d620, on each new frame number from `acquire`, takes the Y image against the previous
+one (`motion_and_threshold` 0x13bd80, threshold at 0x331980) into a motion image; each `Vision::MotionButton`
+(`Update` 0x13e9e0) maps its screen rectangle onto it, counts the motion pixels and is covered when they pass a fraction
+of its area (its +0x30).
+
+`EYETOY_CAMERA_WAVE=x,y[,from-to]` (runtime/eyetoy_camera.cpp) puts a bright 40 x 40 "hand" in the synthetic picture at
+camera pixel (x, y), swinging 16 pixels each camera frame, between game frames from and to. Over the hub's Select
+(218, 26) the button sees about 1,440 of 2,068 pixels move. With `tools/pads/to_start.txt` (the pad up to the hub's
+start screen) and `EYETOY_CAMERA_WAVE=218,26,2050-2700`, waving alone takes the menus' defaults screen after screen
+into Beat Freak. `EYETOY_TRACE_MOTION=1` prints the buttons' counts.
+
+Activating a button spawns particles: `CParticlePacket::Update` 0x313790 runs VU0 microcode (VCALLMS 0) that
+`CParticleManager::Update` uploads every frame through VIF0 (from .vutext 0x329c68, 84 pairs). It is answered natively
+(runtime/eyetoy_render.cpp, `vu0Particles`): with f the quadword at 144, for 16 particles out2 = A * f + B (48, 16 ->
+112), out1 = out2 * f + C + D (0, 64 -> 96), and out3 = E + F (80, 32 -> 128); then vf1-vf31 = quadwords 96-126.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
