@@ -210,6 +210,7 @@ namespace eyetoy::gs
             Material material;
             std::shared_ptr<const Texture> texture;
             uint64_t key = ~0ull;
+            int fixAlpha = -1;
             std::vector<Vertex> vertices;
         } g_batch;
         constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -234,9 +235,14 @@ namespace eyetoy::gs
             g_batch.vertices.clear();
         }
 
+        // The batch's fixed alpha (ALPHA's FIX, for its equations with C = FIX): the vertices' alpha, the texture's not
+        // read; -1: none.
+        int g_fixAlpha = -1;
+
         Material material(const Context &c, uint64_t attrs)
         {
             Material m;
+            g_fixAlpha = -1;
             m.textured = (attrs >> 4) & 1;
             m.tex0 = c.tex0;
             m.texa = g_s.texa;
@@ -250,6 +256,15 @@ namespace eyetoy::gs
                     m.blend = Material::Blend::Additive;
                 else if (a == 0 && b == 2 && cc == 1 && d == 1)
                     m.blend = Material::Blend::AdditiveByDestination;
+                else if (cc == 2 && a == 0 && ((b == 1 && d == 1) || (b == 2 && d == 1)) &&
+                         ((c.alpha >> 32) & 0xFF) < 0x80)
+                {
+                    // FIX (bits 32-39) below 0x80 instead of an alpha: (Cs - Cd) * FIX + Cd a blend by FIX, Cs * FIX + Cd
+                    // an additive one: the vertices carry FIX as their alpha, the texture's not read. At 0x80 and up
+                    // (Cs's own colour) the source alpha's blend is kept: what the game's sprites drawn that way show.
+                    g_fixAlpha = static_cast<int>((c.alpha >> 32) & 0xFF);
+                    m.blend = b == 1 ? Material::Blend::Alpha : Material::Blend::Additive;
+                }
                 else
                     m.blend = Material::Blend::Alpha;
             }
@@ -257,10 +272,12 @@ namespace eyetoy::gs
                 m.blend = Material::Blend::Opaque;
             // TEST: alpha test (ATE, ATST, AREF), depth (ZTE, ZTST).
             const uint32_t ate = c.test & 1, atst = (c.test >> 1) & 7, aref = (c.test >> 4) & 0xFF;
-            if (ate && (atst == 5 || atst == 6))
+            // ATST 5 GEQUAL, 6 GREATER: texels at or below alphaRef are discarded; 7 NOTEQUAL with AREF 0: the
+            // transparent ones (the GS's sprites drawn with a FIX blend keep their shape this way).
+            if (ate && (atst == 5 || atst == 6 || (atst == 7 && aref == 0)))
             {
                 m.alphaTest = true;
-                m.alphaRef = static_cast<uint8_t>(atst == 6 ? aref : (aref ? aref - 1 : 0));
+                m.alphaRef = static_cast<uint8_t>(atst == 6 || atst == 7 ? aref : (aref ? aref - 1 : 0));
             }
             const uint32_t ztst = (c.test >> 17) & 3;
             m.depthTest = ((c.test >> 16) & 1) && ztst >= 2;
@@ -269,7 +286,7 @@ namespace eyetoy::gs
             m.clampV = ((c.clamp >> 2) & 3) == 1;
             m.nearest = !((c.tex1 >> 5) & 1);
             m.textureFunction = static_cast<Material::TextureFunction>((c.tex0 >> 35) & 3);
-            m.textureAlpha = (c.tex0 >> 34) & 1;
+            m.textureAlpha = ((c.tex0 >> 34) & 1) && g_fixAlpha < 0;
             m.fog = (attrs >> 5) & 1;
             m.fogColour = static_cast<uint32_t>(g_s.fogcol & 0xFFFFFF);
             m.lines = (attrs & 7) == 1 || (attrs & 7) == 2;
@@ -284,7 +301,7 @@ namespace eyetoy::gs
             v.z = g.z;
             v.u = t ? g.u / float(t->width) : g.u;
             v.v = t ? g.v / float(t->height) : g.v;
-            v.rgba = g.rgba;
+            v.rgba = g_batch.fixAlpha >= 0 ? (g.rgba & 0x00FFFFFFu) | (uint32_t(g_batch.fixAlpha) << 24) : g.rgba;
             v.fog = g.fog;
             v.q = 1.0f;
             g_batch.vertices.push_back(v);
@@ -307,6 +324,7 @@ namespace eyetoy::gs
             {
                 flush();
                 g_batch.material = material(c, attrs);
+                g_batch.fixAlpha = g_fixAlpha;
                 g_batch.texture = tex;
                 g_batch.key = key;
             }

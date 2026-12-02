@@ -266,10 +266,16 @@ memory dumps).
 | skinning (681) | 681 / 683 / 685 | blends each vertex by four matrices with its weights, normalises the normal, writes back into VU memory (no kick) | not yet |
 | particles (0, 129 / 177 pairs, uploaded last each frame) | 1 / 14 (TOPS double buffer) | | not yet |
 
+**The VIF fill (the fix that brought most of the 3D):** the game writes its vertices' colours with STCYCL CL 0, WL 1
+and a masked UNPACK: every write a fill from ROW / COL, no data read. Decoding CL 0 as 1 read the fill's vectors from the
+stream and everything after it in the step was misread: refused batches, missing meshes, broken fills. ALPHA's FIX
+equations (C = 2) below 0x80 blend by FIX (the vertices carry it as their alpha); at 0x80 and up the source alpha's
+blend is kept, as the game's sprites drawn that way show. TEST's NOTEQUAL against 0 is an alpha test.
+
 The Z buffer is Z32 (ZBUF PSM 0): the 3D's Z runs to 2^32, so the renderer's depth range follows ZBUF's format. CT24
-uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: the hub's 3D (the EyeToy logo,
-the buttons' rings) draws but not right yet (the logo's letters show only their outlines); Beat Freak's speakers draw
-untextured; its characters (skinned) do not draw yet.
+uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: the hub's 3D (the EyeToy Play logo, the mascot,
+the buttons' rings) and Beat Freak's models draw. Not yet: the particles (entries 1 / 14), the skinning pass (681, seen
+in some scenes), and the hub's later environment-mapped draws (entries 834 / 837 / 840).
 
 ## Stages
 

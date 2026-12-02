@@ -25,10 +25,10 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**Early bring-up: the menus draw; the 3D does not yet.** The game boots through its IOP set-up, sound driver and file
+**Early bring-up: the menus and much of the 3D draw.** The game boots through its IOP set-up, sound driver and file
 system, plays past the intro movies (not decoded yet: each ends at once) and reaches the **main menu** with a simulated
-camera. Its 2D (menus, text, icons, the camera's picture) is drawn natively from the game's own display lists; the 3D
-drawn by its VU1 programs is next. There is no sound in the window build yet.
+camera. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo, the mascot, the mini-games' models) are drawn
+natively from the game's own display lists, VU1's programs answered in C++; particles and some effects are next. There is no sound in the window build yet.
 
 ### Screenshots
 
@@ -36,10 +36,10 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 
 | | |
 |:---:|:---:|
-| ![The main menu: stand inside the outline and wave over Start](docs/screenshots/hub_start.png) | ![Choosing a character](docs/screenshots/character_select.png) |
-| The main menu, waiting for a wave over Start | Choosing a character |
-| ![Choosing a difficulty](docs/screenshots/difficulty_select.png) | ![Beat Freak's countdown: its 3D speakers are not drawn yet](docs/screenshots/beatfreak_countdown.png) |
-| Choosing a difficulty | Beat Freak's countdown (its 3D is not drawn yet) |
+| ![The main menu: the EyeToy Play logo and its mascot in 3D](docs/screenshots/hub_start.png) | ![Choosing a character](docs/screenshots/character_select.png) |
+| The main menu: the logo and its mascot in 3D | Choosing a character |
+| ![Choosing a difficulty](docs/screenshots/difficulty_select.png) | ![Beat Freak's countdown, its speakers in 3D](docs/screenshots/beatfreak_countdown.png) |
+| Choosing a difficulty | Beat Freak's countdown, its speakers in 3D |
 
 | Milestone | |
 |---|:---:|
@@ -51,7 +51,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
 | The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
 | Drawing: the 2D (menus, text, icons, the camera picture) from the game's display lists | ✅ |
-| Drawing: the 3D (the VU1 programs, answered natively) | 🔧 |
+| Drawing: the 3D (VU1's programs answered natively): models, the logo, the mascot | ✅ |
+| Drawing: particles, skinned models, the remaining effects | 🔧 |
 | Movies (the intro, the hub's): decoded natively | ⏳ |
 | Window build (`eyetoy`): the picture, hidden-window captures; sound and the PC's controller next | 🔧 |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |

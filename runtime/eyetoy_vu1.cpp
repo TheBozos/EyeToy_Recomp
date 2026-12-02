@@ -32,6 +32,7 @@ namespace eyetoy::vu1
         uint32_t g_micro[4096];        // 2048 pairs: lower at even, upper at odd
         uint64_t g_imageOf[2048] = {}; // the upload each pair came from (a hash of its words)
         uint32_t g_tpc = 0;            // where an MSCNT goes on (the program's end, as answered)
+        bool g_shownRefused = false;
         int64_t g_zMin = INT64_MAX, g_zMax = INT64_MIN; // the lit mesh's Z this frame (EYETOY_TRACE_VU1)
 
         struct Start
@@ -51,7 +52,7 @@ namespace eyetoy::vu1
             uint32_t num = (code >> 16) & 0xFF;
             if (!num)
                 num = 256;
-            const uint32_t cl = std::max(g_vif.cl, 1u), wl = std::max(g_vif.wl, 1u);
+            const uint32_t cl = g_vif.cl, wl = std::max(g_vif.wl, 1u); // CL 0: every write a fill (no data read)
             uint32_t reads = num;
             if (wl > cl)
                 reads = (num / wl) * cl + std::min(num % wl, cl);
@@ -70,7 +71,7 @@ namespace eyetoy::vu1
             uint32_t addr = code & 0x3FF;
             if (flg)
                 addr += f.tops;
-            const uint32_t cl = std::max(f.cl, 1u), wl = std::max(f.wl, 1u);
+            const uint32_t cl = f.cl, wl = std::max(f.wl, 1u); // CL 0 (the game's colour fills): every write from ROW / COL by the mask
             uint32_t bitPos = 0;
             auto take = [&](uint32_t bits) -> uint32_t {
                 uint32_t v = 0;
@@ -164,7 +165,20 @@ namespace eyetoy::vu1
             const bool packedTag = ((tag[0] >> 58) & 3) == 0 && ((tag[0] >> 46) & 1) && (tag[0] >> 60) == 4 &&
                                    (tag[1] & 0xFFFF) == 0x5f12;
             if (!packedTag || count == 0 || count > 250)
+            {
+                // EYETOY_TRACE_VU1=2: the first refused batch of every 300th frame (study)
+                static const bool show = [] { const char *v = std::getenv("EYETOY_TRACE_VU1"); return v && v[0] == '2'; }();
+                if (show && !g_shownRefused)
+                {
+                    g_shownRefused = true;
+                    const uint32_t *h = word(batch), *t = word(batch + 1), *v0 = word(batch + 2);
+                    std::printf("[eyetoy:vu1] refused batch %u: header %x %x %x %x tag %x %x %x %x v0 %x %x %x %x | 776-779 %x %x %x %x / %x %x %x %x%c",
+                                batch, h[0], h[1], h[2], h[3], t[0], t[1], t[2], t[3], v0[0], v0[1], v0[2], v0[3],
+                                word(776)[3], word(778)[0], word(778)[1], word(778)[2], word(779)[0], word(779)[1],
+                                word(779)[2], word(779)[3], 10);
+                }
                 return false;
+            }
             const float *M = vec(800), *N = vec(804), *L = vec(808), *ambient = vec(812);
             std::vector<uint8_t> packet(16 + size_t(count) * 64);
             float w1 = 1.0f, w2 = 1.0f; // the two vertices before: a strip's triangle is its last three
@@ -386,6 +400,7 @@ namespace eyetoy::vu1
         std::printf("[eyetoy:vu1] lit mesh Z %lld..%lld; tags (REGS, PRE<<12|PRIM):", static_cast<long long>(g_zMin), static_cast<long long>(g_zMax));
         g_zMin = INT64_MAX;
         g_zMax = INT64_MIN;
+        g_shownRefused = false;
         for (const auto &[k, n] : g_tags)
             std::printf(" %llx/%x=%llu", static_cast<unsigned long long>(k.first), k.second, static_cast<unsigned long long>(n));
         std::printf("%c", 10);
