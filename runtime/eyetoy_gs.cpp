@@ -101,6 +101,8 @@ namespace eyetoy::gs
         {
             bool active = false;
             uint32_t bp = 0, bw = 0, psm = 0, x0 = 0, y0 = 0, w = 0, h = 0, x = 0, y = 0;
+            uint8_t carry[4] = {};   // CT24: a pixel's bytes cut by the quadword's end
+            uint32_t carried = 0;
         } g_image;
 
         struct Counts
@@ -215,6 +217,8 @@ namespace eyetoy::gs
         // The picture's size in the GS's screen pixels: context 1's SCISSOR as the frame before left it. The game draws
         // fields (640 x 224, the GS's interlaced field mode), and the display doubles them.
         float g_screenWidth = 640.0f, g_screenHeight = 224.0f;
+        // The Z buffer's range from ZBUF's PSM (Z32, Z24, Z16 / Z16S): the game's is Z32 (its 3D's Z run to 2^32).
+        float g_depthMax = 4294967295.0f;
 
         void flush()
         {
@@ -390,6 +394,7 @@ namespace eyetoy::gs
             g_image.w = r & 0xFFF;
             g_image.h = (r >> 32) & 0xFFF;
             g_image.x = g_image.y = 0;
+            g_image.carried = 0;
             ++g_generation;
             ++g_counts.uploads;
         }
@@ -414,7 +419,17 @@ namespace eyetoy::gs
             switch (g_image.psm)
             {
             case 0x00: for (int i = 0; i < 4; ++i) { uint32_t v; std::memcpy(&v, q + i * 4, 4); imagePixel(v); } break;
-            case 0x01: for (int i = 0; i < 16; i += 3) { if (i + 3 > 16) break; imagePixel(q[i] | (q[i + 1] << 8) | (q[i + 2] << 16)); } break;
+            case 0x01: // 3 bytes a pixel, running on across the quadwords
+                for (int i = 0; i < 16; ++i)
+                {
+                    g_image.carry[g_image.carried++] = q[i];
+                    if (g_image.carried == 3)
+                    {
+                        imagePixel(g_image.carry[0] | (g_image.carry[1] << 8) | (g_image.carry[2] << 16));
+                        g_image.carried = 0;
+                    }
+                }
+                break;
             case 0x02: case 0x0a: for (int i = 0; i < 8; ++i) imagePixel(q[i * 2] | (q[i * 2 + 1] << 8)); break;
             case 0x13: case 0x1b: for (int i = 0; i < 16; ++i) imagePixel(q[i]); break;
             default: for (int i = 0; i < 16; ++i) { imagePixel(q[i] & 0xF); imagePixel(q[i] >> 4); } break;
@@ -508,7 +523,7 @@ namespace eyetoy::gs
         screen.originY = 0.0f;
         screen.width = g_screenWidth;
         screen.height = g_screenHeight;
-        screen.depthMax = 16777215.0f;
+        screen.depthMax = g_depthMax;
         r.beginFrame(screen);
         g_inFrame = true;
         g_batch.key = ~0ull;
@@ -574,6 +589,8 @@ namespace eyetoy::gs
         const float w = float(((sc >> 16) & 0x7FF) + 1), h = float(((sc >> 48) & 0x7FF) + 1);
         if (w >= 256.0f && w <= 1024.0f && h >= 200.0f && h <= 1024.0f)
             g_screenWidth = w, g_screenHeight = h;
+        const uint32_t psmz = (g_s.ctx[0].zbuf >> 24) & 0xF;
+        g_depthMax = psmz == 0 ? 4294967295.0f : psmz == 1 ? 16777215.0f : 65535.0f;
         bozo::render::Renderer::instance().endFrame();
         g_inFrame = false;
     }
@@ -581,6 +598,9 @@ namespace eyetoy::gs
     void report(uint64_t frame)
     {
         static const bool on = std::getenv("EYETOY_TRACE_GS") != nullptr;
+        if (on && (frame <= 3 || frame % 300 == 0))
+            std::printf("[eyetoy:gs] ZBUF %llx TEST %llx (context 1)%c", static_cast<unsigned long long>(g_s.ctx[0].zbuf),
+                        static_cast<unsigned long long>(g_s.ctx[0].test), 10);
         if (on && (frame <= 3 || frame % 300 == 0))
             std::printf("[eyetoy:gs] frame %llu: %llu primitives, %llu batches, %llu textures decoded, %llu uploads (%llu KB), %llu points skipped\n",
                         static_cast<unsigned long long>(frame), static_cast<unsigned long long>(g_counts.prims),

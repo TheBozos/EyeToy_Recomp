@@ -10,8 +10,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <cstring>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -30,6 +32,7 @@ namespace eyetoy::vu1
         uint32_t g_micro[4096];        // 2048 pairs: lower at even, upper at odd
         uint64_t g_imageOf[2048] = {}; // the upload each pair came from (a hash of its words)
         uint32_t g_tpc = 0;            // where an MSCNT goes on (the program's end, as answered)
+        int64_t g_zMin = INT64_MAX, g_zMax = INT64_MIN; // the lit mesh's Z this frame (EYETOY_TRACE_VU1)
 
         struct Start
         {
@@ -37,6 +40,7 @@ namespace eyetoy::vu1
             bool answered = false;
         };
         std::map<std::pair<uint64_t, uint32_t>, Start> g_starts; // (image, entry pair)
+        std::map<std::pair<uint64_t, uint32_t>, uint64_t> g_tags;  // the lit mesh's GIF tags: (REGS, PRIM) seen
 
         float *vec(uint32_t qw) { return reinterpret_cast<float *>(g_mem + 16 * (qw & 0x3FF)); }
         uint32_t *word(uint32_t qw) { return reinterpret_cast<uint32_t *>(g_mem + 16 * (qw & 0x3FF)); }
@@ -153,11 +157,17 @@ namespace eyetoy::vu1
             uint64_t tag[2];
             std::memcpy(tag, g_mem + 16 * ((batch + 1) & 0x3FF), 16);
             const uint32_t nloop = tag[0] & 0x7FFF;
+            ++g_tags[{tag[1], static_cast<uint32_t>((tag[0] >> 47) & 0x7FF) | static_cast<uint32_t>((tag[0] >> 46) & 1) << 12}];
             const uint32_t count = std::min(n, nloop);
-            if (count == 0 || count > 250)
+            // The game's tag for these batches: PACKED, PRE (a triangle strip), NREG 4, REGS ST RGBAQ NOP XYZ2 (0x5f12).
+            // A start whose quadword 1 is not that tag is another layout of batch (counted, not drawn).
+            const bool packedTag = ((tag[0] >> 58) & 3) == 0 && ((tag[0] >> 46) & 1) && (tag[0] >> 60) == 4 &&
+                                   (tag[1] & 0xFFFF) == 0x5f12;
+            if (!packedTag || count == 0 || count > 250)
                 return false;
             const float *M = vec(800), *N = vec(804), *L = vec(808), *ambient = vec(812);
             std::vector<uint8_t> packet(16 + size_t(count) * 64);
+            float w1 = 1.0f, w2 = 1.0f; // the two vertices before: a strip's triangle is its last three
             std::memcpy(packet.data(), tag, 16);
             for (uint32_t k = 0; k < count; ++k)
             {
@@ -185,15 +195,54 @@ namespace eyetoy::vu1
                 int32_t xyz[4];
                 for (int e = 0; e < 3; ++e)
                     xyz[e] = ftoi(clampF(p[e] * q), 4);
-                std::memcpy(&xyz[3], &pos[3], 4); // .w is not written: the position's own (ADC clear for a float 1.0)
+                g_zMin = std::min<int64_t>(g_zMin, static_cast<uint32_t>(xyz[2]));
+                g_zMax = std::max<int64_t>(g_zMax, static_cast<uint32_t>(xyz[2]));
+                std::memcpy(&xyz[3], &pos[3], 4); // .w is not written: the position's own (its ADC bit: the passes' flags)
+                // The clip-flag pass (answered below) keeps the triangles that reach behind the eye from being drawn:
+                // here, a triangle with a vertex at w <= 0 gets ADC (bit 15 of .w) on its last vertex.
+                if (p[3] <= 0.0f || w1 <= 0.0f || w2 <= 0.0f)
+                    xyz[3] |= 0x8000;
+                w2 = w1;
+                w1 = p[3];
                 std::memcpy(out + 48, xyz, 16);
             }
             eyetoy::gs::packets(packet.data(), packet.size());
             return true;
         }
 
+        // The back-face cull before the lit mesh (entries 302 / 305 / 308; its end, pair 529, is a one-pair upload "b 6"
+        // into the lit mesh's body, which draws the same batch: 776.w). The positions from the batch at 778.z, every
+        // 779.z quadwords, as many as quadword 0's .y covers. For a strip's triangle k (k - 2, k - 1, k) the microcode
+        // takes n = (v[k-1] - v[k-2]) x (v[k] - v[k-1]) and the sign of n . (eye - v[k]) (the eye at 774, in the
+        // object's space), compares it with a sign kept in vi9 / vi10 (even / odd triangles, the strip's winding
+        // alternating) and sets the triangle's last vertex's w to 779.w (its ADC: not drawn); 774.w set reverses it.
+        // vi9 / vi10 are left by the programs before, so the comparison here is the geometric one: an even triangle is
+        // culled when the sign is negative, an odd one when it is not.
+        void cull(uint32_t batch)
+        {
+            const uint32_t first = word(778)[2], stride = std::max(word(779)[2], 1u), qwords = word(batch)[1];
+            const float *eye = vec(774);
+            const bool reverse = word(774)[3] != 0;
+            const uint32_t adc = word(779)[3];
+            const uint32_t n = std::min<uint32_t>(qwords / stride, 256);
+            for (uint32_t k = 2; k < n; ++k)
+            {
+                const float *a = vec(batch + first + (k - 2) * stride), *b = vec(batch + first + (k - 1) * stride);
+                float *c = vec(batch + first + k * stride);
+                const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - b[0], c[1] - b[1], c[2] - b[2]};
+                const float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+                const float d = nx * (eye[0] - c[0]) + ny * (eye[1] - c[1]) + nz * (eye[2] - c[2]);
+                bool culled = ((k - 2) & 1) == 0 ? d < 0.0f : d >= 0.0f;
+                static const bool flip = std::getenv("EYETOY_CULL_FLIP") != nullptr; // the sign's test (study)
+                if (reverse != flip)
+                    culled = !culled;
+                if (culled)
+                    std::memcpy(c + 3, &adc, 4);
+            }
+        }
+
         // The images answered so far: a hash of the upload and the program's entry.
-        uint64_t g_litMeshImage = 0;
+        uint64_t g_litMeshImage = 0, g_cullImage = 0, g_clipImage = 0;
 
         uint64_t hashWords(const uint32_t *w, uint32_t n)
         {
@@ -212,6 +261,21 @@ namespace eyetoy::vu1
             if (at == 0 && pairs >= 150 && g_micro[0] == 0x40000006u && g_micro[2] == 0x10020000u &&
                 g_micro[12] == 0x08220308u)
                 g_litMeshImage = hash;
+            // The back-face cull pass (302, 230 pairs; entries 302 / 305 / 308 for the batch at 0 / 256 / 512): cull()
+            // above. Pair 302 "iaddiu vi2, vi0, 0", 303 "b 312".
+            if (at == 302 && pairs >= 230 && g_micro[604] == 0x10020000u && g_micro[606] == 0x40000008u)
+                g_cullImage = hash;
+            // The clip pass (149, 154 or 254 pairs; entries 149 / 151 / 153): ADC on the triangles outside the frustum,
+            // and (the 254-pair form) the triangles crossing its edges clipped by a routine at 425 (the image at 403)
+            // that kicks the clipped polygons itself. The PC's GPU clips: what remains, the triangles reaching behind
+            // the eye, is the lit mesh's (above). Pair 149
+            // "b 156", 150 "iaddiu vi13, vi0, 0", 155 "ilw.w vi13, 776(vi0)".
+            // Two forms: the hub's (154 pairs, the batch's address in vi12: flags only) and the mini-games' (254 pairs,
+            // vi13, with the clipper). Pair 149 "b 156", 150 "iaddiu vi12 / vi13, vi0, 0", 155 "ilw.w vi12 / vi13, 776".
+            if (at == 149 && pairs >= 150 && g_micro[298] == 0x40000006u &&
+                ((g_micro[300] == 0x100c0000u && g_micro[310] == 0x082c0308u) ||
+                 (g_micro[300] == 0x100d0000u && g_micro[310] == 0x082d0308u)))
+                g_clipImage = hash;
         }
 
         void start(uint32_t pair)
@@ -228,6 +292,15 @@ namespace eyetoy::vu1
             // The lit mesh: entries 0, 2, 4 (batches at 0, 256, 512): its first pairs say which upload it is.
             if (image && image == g_litMeshImage && (pair == 0 || pair == 2 || pair == 4))
                 done = litMesh(pair * 128);
+            // The passes before the lit mesh go on into it (their last pair: an upload "b 6"), on the same batch.
+            if (image && image == g_cullImage && (pair == 302 || pair == 305 || pair == 308))
+            {
+                const uint32_t batch = (pair - 302) / 3 * 256;
+                cull(batch);
+                done = litMesh(batch);
+            }
+            if (image && image == g_clipImage && (pair == 149 || pair == 151 || pair == 153))
+                done = litMesh((pair - 149) / 2 * 256);
             s.answered = s.answered || done;
         }
     } // namespace
@@ -292,6 +365,15 @@ namespace eyetoy::vu1
 
     void report(uint64_t frame)
     {
+        // EYETOY_DUMP_VU1=<frame>:<folder>: VU1's code and data memories at that frame's end, for study.
+        static const char *dump = std::getenv("EYETOY_DUMP_VU1");
+        if (dump && std::strtoull(dump, nullptr, 0) == frame)
+            if (const char *dir = std::strchr(dump, ':'))
+            {
+                const std::string base = std::string(dir + 1) + "/vu1_" + std::to_string(frame);
+                if (FILE *f = std::fopen((base + "_micro.bin").c_str(), "wb")) { std::fwrite(g_micro, 4, 4096, f); std::fclose(f); }
+                if (FILE *f = std::fopen((base + "_data.bin").c_str(), "wb")) { std::fwrite(g_mem, 1, 16384, f); std::fclose(f); }
+            }
         static const bool on = std::getenv("EYETOY_TRACE_VU1") != nullptr;
         if (!on || frame % 300)
             return;
@@ -301,5 +383,12 @@ namespace eyetoy::vu1
                         static_cast<unsigned long long>(s.count), s.answered ? "" : "?");
         std::printf("\n");
         g_starts.clear();
+        std::printf("[eyetoy:vu1] lit mesh Z %lld..%lld; tags (REGS, PRE<<12|PRIM):", static_cast<long long>(g_zMin), static_cast<long long>(g_zMax));
+        g_zMin = INT64_MAX;
+        g_zMax = INT64_MIN;
+        for (const auto &[k, n] : g_tags)
+            std::printf(" %llx/%x=%llu", static_cast<unsigned long long>(k.first), k.second, static_cast<unsigned long long>(n));
+        std::printf("%c", 10);
+        g_tags.clear();
     }
 } // namespace eyetoy::vu1

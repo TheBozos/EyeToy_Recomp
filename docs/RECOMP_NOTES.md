@@ -250,6 +250,27 @@ answer that reads the game's batch data. No VU1 interpreter, no rasteriser, noth
   wave over the start motion"), character and difficulty selection, Beat Freak's HUD and countdown. The 3D (Beat
   Freak's speakers, the hub's models) is VU1's: next.
 
+### The 3D: VU1's programs (2026-12-02, in progress)
+
+`runtime/eyetoy_vu1.cpp` reads VIF1's codes as data: UNPACK fills a 16 KB VU1 data memory (STCYCL fill, STMASK with
+STROW / STCOL, STMOD, BASE / OFFSET / TOPS), MPG's microcode is kept only to recognise which program an entry starts
+(a hash of the upload, and the upload's first instructions). No microcode runs. Study tools (outside the repo):
+`dma_study.py`, `gs_study.py`, `vu_study.py` (a VU disassembler for the uploads, and `EYETOY_DUMP_VU1=<frame>:<dir>`'s
+memory dumps).
+
+| Image (where uploaded) | Entries | What it does | Native answer |
+|---|---|---|---|
+| lit mesh (0, 150 pairs) | 0 / 2 / 4 (batch at 0 / 256 / 512) | header .y = the vertices' quadwords; quadword 1 the game's GIF tag (PACKED ST RGBAQ NOP XYZ2, a strip); per vertex ST, colour, normal, position; projects (800-803), lights (normal matrix 804-806, lights 808-811, ambient 812), kicks | `litMesh`: the same values, the tag and vertices to the GIF translator; a triangle reaching behind the eye gets ADC |
+| back-face cull (302, 230 pairs) | 302 / 305 / 308 | sets ADC on the strip triangles facing away from the eye (774); its last pair is patched by a one-pair upload "b 6" into the lit mesh, which then draws the batch | `cull` (the geometric test: its vi9 / vi10 signs are left by other programs) then `litMesh` |
+| clip pass (149: 154 pairs in the hub, 254 in the mini-games) | 149 / 151 / 153 | ADC on triangles outside the frustum; the 254-pair form clips crossing triangles with a routine at 425 that kicks them; patched into the lit mesh the same way | `litMesh` (the GPU clips) |
+| skinning (681) | 681 / 683 / 685 | blends each vertex by four matrices with its weights, normalises the normal, writes back into VU memory (no kick) | not yet |
+| particles (0, 129 / 177 pairs, uploaded last each frame) | 1 / 14 (TOPS double buffer) | | not yet |
+
+The Z buffer is Z32 (ZBUF PSM 0): the 3D's Z runs to 2^32, so the renderer's depth range follows ZBUF's format. CT24
+uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: the hub's 3D (the EyeToy logo,
+the buttons' rings) draws but not right yet (the logo's letters show only their outlines); Beat Freak's speakers draw
+untextured; its characters (skinned) do not draw yet.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
