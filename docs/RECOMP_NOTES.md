@@ -261,12 +261,12 @@ memory dumps).
 | Image (where uploaded) | Entries | What it does | Native answer |
 |---|---|---|---|
 | lit mesh (0, 150 pairs) | 0 / 2 / 4 (batch at 0 / 256 / 512) | header .y = the vertices' quadwords; quadword 1 the game's GIF tag (PACKED ST RGBAQ NOP XYZ2, a strip); per vertex ST, colour, normal, position; projects (800-803), lights (normal matrix 804-806, lights 808-811, ambient 812), kicks | `litMesh`: the same values, the tag and vertices to the GIF translator; a triangle reaching behind the eye gets ADC |
-| back-face cull (302, 230 pairs) | 302 / 305 / 308 | sets ADC on the strip triangles facing away from the eye (774); its last pair is patched by a one-pair upload "b 6" into the lit mesh, which then draws the batch | `cull` (the geometric test: its vi9 / vi10 signs are left by other programs) then `litMesh` |
+| back-face cull (302, 230 pairs) | 302 / 305 / 308 | sets ADC on the strip triangles facing away from the eye (774); its last pair is patched by a one-pair upload "b 6" into the lit mesh, which then draws the batch | `cull` (the facing sign against each triangle's winding: its last vertex's w, low 16 bits) then `litMesh` |
 | clip pass (149: 154 pairs in the hub, 254 in the mini-games) | 149 / 151 / 153 | ADC on triangles outside the frustum; the 254-pair form clips crossing triangles with a routine at 425 that kicks them; patched into the lit mesh the same way | `litMesh` (the GPU clips) |
 | skinning (681, 154 pairs) | 681 / 683 / 685 | blends each vertex by four bone matrices with its weights, normalises the normal, writes both back; its end is patched "b 6" into the lit mesh, which draws the batch | `skin` then `litMesh` (below) |
 | end of frame (0, 129 pairs, uploaded after the 3D; BASE 0, OFFSET 384) | 1 / 14 | 1: the nine quadwords unpacked at TOP, the first stored at 128 and 512; 14: kicks the two quadwords at TOP + 256 (a GIF packet) as they are | the same stores; `kick` (XGKICK as data: the packet's tags to EOP) |
 | the cull image again, 153 pairs lower (after Beat Freak's song) | 149 / 152 / 155 | the same code, its end (376) patched "b 6" into the lit mesh | `cull` then `litMesh` |
-| the cull image again, 532 pairs higher | 834 / 837 / 840 | the same code on the same batches; its relocated end is patched into a drawing program not seen yet (the medallions' reflective pass) | as the cull (the medallions' edges look noisy: their reflection coordinates are not computed yet) |
+| the cull image again, 532 pairs higher | 834 / 837 / 840 | the same code on the same batches (the medallions); its relocated end, 1061, is patched "b 308" into the clip pass uploaded at 302, which ends "b 6" in the lit mesh | `cull` then `litMesh` |
 
 **The VIF fill (the fix that brought most of the 3D):** the game writes its vertices' colours with STCYCL CL 0, WL 1
 and a masked UNPACK: every write a fill from ROW / COL, no data read. Decoding CL 0 as 1 read the fill's vectors from the
@@ -277,18 +277,21 @@ blend is kept, as the game's sprites drawn that way show. TEST's NOTEQUAL agains
 The Z buffer is Z32 (ZBUF PSM 0): the 3D's Z runs to 2^32, so the renderer's depth range follows ZBUF's format. CT24
 uploads (three bytes a pixel, across quadwords) feed the 3D's textures. Where it stands: every program start in the hub and Beat Freak is
 answered; the hub's 3D (the EyeToy Play logo, the mascot, the buttons, the medallions) and Beat Freak's models draw. Not
-yet: the medallions' reflective pass. Render-to-texture and the skinning pass: below. `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
+yet: particles. Render-to-texture, the skinning pass and the medallions: below. `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
 portraits decode right); `EYETOY_TRACE_TEX=<frame>` lists that frame's triangles by TEX0, CLAMP, ALPHA and PRIM.
 CLAMP's REGION_CLAMP is the renderer's `uvBounds`.
 
-Open: the medallions (character and difficulty selection) show triangular shards. What is known
-(`EYETOY_DUMP_BATCH=<frame>:<file>` dumps VU1's memory at a frame's first PRIM 0x4c batch): their colours are fine (the
-masked CL 0 fill is ROW everywhere: mask 0x55555555), their lighting constants are sane, and the cull's sign is not the
-cause (EYETOY_CULL_FLIP changes nothing). Each medallion is drawn twice over the same mesh: an opaque untextured layer
-(PRIM 0x0c, the camera texture's TEX0 set, ALPHA Cs * FIX: probably a reflection of the camera picture) and an almost
-transparent blended layer (PRIM 0x4c, alpha about 10%). The shards look like the two coincident layers fighting in the
-PC's depth buffer (the game's Z is 32-bit) and the reflection pass not being textured. The console's own picture of
-these screens is needed to settle it.
+The medallions (character and difficulty selection, 2026-12-02): they showed triangular shards. The cause was the
+back-face cull's winding. On these screens the chain is the cull relocated to 834, then the clip pass uploaded at 302
+(its end "b 6"), then the lit mesh. The medallions' projection makes Z independent of the object's depth (matrix
+column 802: z and w are 0), so a disc's front and back faces land on the same GS Z at a pixel. The console relies on the
+cull to remove the back faces. The cull's comparison sign (vi9 / vi10) is no leftover from other programs: MTIR loads it
+from the low 16 bits of each triangle's last vertex's position w, where the game stores the strip's winding per vertex
+(0x20 or 0). The study disassembler printed MTIR (lower special 0x3c) as a NOP, so the winding had been taken for the
+strip's alternation. The medallions' strips do not alternate, so some front faces were culled and back faces drawn,
+fighting at equal Z. With the per-vertex winding (`cull` in `runtime/eyetoy_vu1.cpp`) the discs are whole, and the hub,
+Beat Freak and the dancers draw as before. `EYETOY_CULL_FLIP` is gone. The two layers, opaque PRIM 0x0c and blended PRIM
+0x4c at alpha 0x7d, are both untextured: there is no reflection pass to add.
 
 ### Render-to-texture: the previous frame (2026-12-02)
 

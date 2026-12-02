@@ -244,11 +244,13 @@ namespace eyetoy::vu1
         // The back-face cull before the lit mesh (entries 302 / 305 / 308; its end, pair 529, is a one-pair upload "b 6"
         // into the lit mesh's body, which draws the same batch: 776.w). The positions from the batch at 778.z, every
         // 779.z quadwords, as many as quadword 0's .y covers. For a strip's triangle k (k - 2, k - 1, k) the microcode
-        // takes n = (v[k-1] - v[k-2]) x (v[k] - v[k-1]) and the sign of n . (eye - v[k]) (the eye at 774, in the
-        // object's space), compares it with a sign kept in vi9 / vi10 (even / odd triangles, the strip's winding
-        // alternating) and sets the triangle's last vertex's w to 779.w (its ADC: not drawn); 774.w set reverses it.
-        // vi9 / vi10 are left by the programs before, so the comparison here is the geometric one: an even triangle is
-        // culled when the sign is negative, an odd one when it is not.
+        // takes n = (v[k] - v[k-1]) x (v[k-1] - v[k-2]) (OPMULA / OPMSUB) and d = n . (eye - v[k]) (the eye at 774, in
+        // the object's space); FMAND with 32 takes d's sign (the MAC flag's sign z: 32 when d < 0, else 0). The triangle's
+        // winding is the game's, per vertex: the low 16 bits of its last vertex's position w (MTIR: 0x20 or 0; the first
+        // two of a strip hold 0xffffffff, ADC). When the two are equal the triangle faces away and its last vertex's w
+        // becomes 779.w (its ADC: not drawn); 774.w set culls when they differ instead. (The study disassembler had shown
+        // MTIR as a NOP: the winding was first taken for the strip's alternation, which the medallions' strips do not
+        // keep, and their back faces showed through as shards.)
         void cull(uint32_t batch)
         {
             const uint32_t first = word(778)[2], stride = std::max(word(779)[2], 1u), qwords = word(batch)[1];
@@ -261,11 +263,14 @@ namespace eyetoy::vu1
                 const float *a = vec(batch + first + (k - 2) * stride), *b = vec(batch + first + (k - 1) * stride);
                 float *c = vec(batch + first + k * stride);
                 const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - b[0], c[1] - b[1], c[2] - b[2]};
-                const float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
-                const float d = nx * (eye[0] - c[0]) + ny * (eye[1] - c[1]) + nz * (eye[2] - c[2]);
-                bool culled = ((k - 2) & 1) == 0 ? d < 0.0f : d >= 0.0f;
-                static const bool flip = std::getenv("EYETOY_CULL_FLIP") != nullptr; // the sign's test (study)
-                if (reverse != flip)
+                // n = e2 x e1, the microcode's order
+                const float nx = e2[1] * e1[2] - e2[2] * e1[1], ny = e2[2] * e1[0] - e2[0] * e1[2], nz = e2[0] * e1[1] - e2[1] * e1[0];
+                const float d = clampF(nx * (eye[0] - c[0]) + ny * (eye[1] - c[1]) + nz * (eye[2] - c[2]));
+                const uint32_t sign = d < 0.0f ? 32u : 0u;
+                uint32_t winding;
+                std::memcpy(&winding, c + 3, 4);
+                bool culled = (winding & 0xFFFF) == sign;
+                if (reverse)
                     culled = !culled;
                 if (culled)
                     std::memcpy(c + 3, &adc, 4);
