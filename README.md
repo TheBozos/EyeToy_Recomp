@@ -25,9 +25,11 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**Early bring-up: nothing is drawn yet, and the camera is not supported yet.** The headless runner boots the game
-through its IOP set-up, sound driver and file system to the loading screen's first frame, where the native renderer
-has to start. There is no window build yet.
+**Early bring-up: nothing is drawn yet.** The headless runner plays the game's logic with no picture: it boots
+through the IOP set-up, sound driver and file system, plays past the intro movies (not decoded yet: each ends at
+once), reaches the **main menu** (the hub) with a simulated camera, and a scripted controller walks the hub's menus
+into a mini-game. Every frame's drawing is already read natively from the game's display lists; turning it into
+pictures is the next stage. There is no window build yet.
 
 | Milestone | |
 |---|:---:|
@@ -35,11 +37,14 @@ has to start. There is no window build yet.
 | Whole program recompiled by bozo-recomp: 7,767 functions, no untranslated instruction (the executable keeps its symbols) | ✅ |
 | Headless runner (`eyetoy-headless`) linked against BozoEngine 0.7.5 | ✅ |
 | The game's files read natively from `DATA.WAD` on your disc (WADLINK's protocol answered) | ✅ |
-| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc; it starts, untested for sound | 🔧 |
-| Starts with no camera and no microphone (the game's own "no camera" paths), up to the loading screen | ✅ |
-| Drawing: the loading screen, logos, menus (native renderer) | ⏳ |
-| Window build (`eyetoy`), controller input, memory cards, movies | ⏳ |
-| **The camera**: a simulated camera for tests, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
+| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc; sound banks load, untested for sound | 🔧 |
+| Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
+| The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
+| Drawing: the loading screen, logos, menus (native renderer) | 🔧 |
+| Movies (the intro, the hub's): decoded natively | ⏳ |
+| Window build (`eyetoy`), controller input, memory cards | ⏳ |
+| **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
+| The camera: moving test pictures, a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |
 | Save states, player release | ⏳ |
 | Linux build | ⏳ |
@@ -56,7 +61,7 @@ cd EyeToy_Recomp
 cmake -P cmake/bozo_engine_fetch.cmake             # the pinned BozoEngine release into BozoEngine/
 scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ (checks the executable's SHA-1)
 scripts/build_runtime.sh                           # builds eyetoy-headless (pass -DEYETOY_ISO=<your iso>)
-scripts/run.sh --frames 600                        # the headless runner
+scripts/run.sh --frames 3600                       # the headless runner (EYETOY_CAMERA=none|synthetic)
 ```
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.

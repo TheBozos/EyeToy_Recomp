@@ -19,7 +19,7 @@ namespace eyetoy
     // The IOP modules: LIBSD, SDRDRV and MSTR61D compiled from the disc, module loads (runtime/eyetoy_audio.cpp).
     void installAudio(bozo::libs::Libraries &libraries);
     // The camera at the game's video library (runtime/eyetoy_camera.cpp).
-    void installCamera(bozo::port::Registry &registry);
+    void installCamera(Runtime &rt, bozo::port::Registry &registry);
     // The game's renderer, native (runtime/eyetoy_render.cpp).
     void installRender(Runtime &rt, bozo::port::Registry &registry);
     // Where the game is: the worlds and the hub screens as they change (runtime/eyetoy_trace.cpp).

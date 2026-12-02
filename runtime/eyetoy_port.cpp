@@ -20,7 +20,7 @@ namespace eyetoy
 
     void install(Runtime &rt, bozo::port::Registry &registry)
     {
-        installCamera(registry);
+        installCamera(rt, registry);
         installRender(rt, registry);
         installTrace(registry);
         installMovie(rt, registry);

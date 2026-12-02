@@ -198,6 +198,33 @@ model) or as a native server written for its protocol (`SOUND_FlushIOPCommand` 0
   IPU's command register (`_peepBit`). `rom0:ROMVER` cannot be opened (the game carries on).
 - **Movies** (`runtime/eyetoy_movie.cpp`): for now each movie ends at once (`MoviePlay` answers 0), nothing decoded,
   no IPU touched. Decoding the PSS movies natively (FFmpeg, as Amplitude's `amp_ipu.cpp` does) is the movie stage.
+  The intro plays `host0:..\data\MovieWorld\movies\HOWNTSC1.PSS` then `SPNTSC1.PSS`.
+- **Boots 15-16**: after the intro StartWorld waits, whatever the pad does: EyeToy: Play's menus are driven by the
+  camera, and with no camera the game stays on its `CameraUnpluggedScreen`.
+
+### The simulated camera, and the main menu (boot 17, 2026-12-02)
+
+Sony's video library has a source abstraction: `sceVideo::init(source, format, size, framerate, pool)` 0x158bc0 makes
+the stream for its source (1 ov511, 3 svideo, 4 a recorded file, 5 ov519: the EyeToy) and calls its virtual `init`.
+Vision (`Vision::Initialise` 0x13dc70) asks for source 5, format 4 (Y, Cr, Cb), size 0 (320x240), 60 fps, and attaches
+three 16-bit images (`sceImage16`: +4 width, +8 height, +0x14 the pixels) at 0x3e5ed0, 0x3e5ee8, 0x3e5f00.
+
+`ov519VideoStream` (+0x0c the frame number, +0x10/+0x14 width and height, +0x18/+0x1c/+0x20 the attached images,
++0x24 the state: 0 no camera, 1 not initialised, 2 initialised, 3 started, +0x28 the bitstream buffer, +0x30 the
+sceCamera) is answered at its own functions (`runtime/eyetoy_camera.cpp`): `init` 0x15bd70, `status` 0x15c3a0,
+`acquire` 0x15c410, `setAttribute` 0x15c790, `start` 0x15c7f0, `stop` 0x15c890. On the console `status` also reads SIF
+register 0x1f (OV519.IRX sets it while a camera is plugged in), and `acquire` takes the newest frame from sceCamera's
+two 0x8000-byte buffers (the frame number at each one's end) and decodes its `ipum` bitstream on the IPU
+(`ipu_decompressYCrCb` / `Y` / `CrCb` / `RGB` by format). Natively the camera source writes the attached images.
+
+`EYETOY_CAMERA=none` keeps the game's own "camera unplugged" path (`sceCamera::init` answers -1);
+`EYETOY_CAMERA=synthetic` (the default) is a plain mid-grey picture (Y = Cr = Cb = 128, nothing moving). No device is
+ever opened.
+
+With it the game goes on (boot 17, headless, pad script `START`, then `CROSS` every 200 frames): StartWorld plays its
+two movies, `LoadWorldAsynchronously 1`, `SwapWorld 1 (HubWorld)`: **the main menu**. The hub's memory-card set-up
+creates its save files on the engine's fresh in-memory card, `HubWorld::FadeToScreen 0` opens the hub, then the presses
+walk screens 1, 11, 22, 12 and 15 and start a mini-game (`SwapWorld 13 (BeatFreak)`). 3,600 frames, no fault.
 
 ## Stages
 
