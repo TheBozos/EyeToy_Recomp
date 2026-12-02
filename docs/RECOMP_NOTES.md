@@ -258,14 +258,18 @@ STROW / STCOL, STMOD, BASE / OFFSET / TOPS), MPG's microcode is kept only to rec
 `dma_study.py`, `gs_study.py`, `vu_study.py` (a VU disassembler for the uploads, and `EYETOY_DUMP_VU1=<frame>:<dir>`'s
 memory dumps).
 
-| Image (where uploaded) | Entries | What it does | Native answer |
+The programs are recognised by their own instructions relative to where they are uploaded, and an entry by its offset
+from that upload. The game uploads the same program at different addresses on different screens, and VU branches are
+relative, so the same answer serves every copy. The addresses below are the ones seen.
+
+| Image (where uploaded) | Entries (from the upload) | What it does | Native answer |
 |---|---|---|---|
 | lit mesh (0, 150 pairs) | 0 / 2 / 4 (batch at 0 / 256 / 512) | header .y = the vertices' quadwords; quadword 1 the game's GIF tag (PACKED ST RGBAQ NOP XYZ2, a strip); per vertex ST, colour, normal, position; projects (800-803), lights (normal matrix 804-806, lights 808-811, ambient 812), kicks | `litMesh`: the same values, the tag and vertices to the GIF translator; a triangle reaching behind the eye gets ADC |
 | back-face cull (302, 230 pairs) | 302 / 305 / 308 | sets ADC on the strip triangles facing away from the eye (774); its last pair is patched by a one-pair upload "b 6" into the lit mesh, which then draws the batch | `cull` (the facing sign against each triangle's winding: its last vertex's w, low 16 bits) then `litMesh` |
-| clip pass (149: 154 pairs in the hub, 254 in the mini-games) | 149 / 151 / 153 | ADC on triangles outside the frustum; the 254-pair form clips crossing triangles with a routine at 425 that kicks them; patched into the lit mesh the same way | `litMesh` (the GPU clips) |
-| skinning (681, 154 pairs) | 681 / 683 / 685 | blends each vertex by four bone matrices with its weights, normalises the normal, writes both back; its end is patched "b 6" into the lit mesh, which draws the batch | `skin` then `litMesh` (below) |
+| clip pass (254 pairs; at 149 in Beat Freak, at 302 in Kung Foo and behind the medallions) | +0 / +2 / +4 | ADC on triangles outside the frustum; the triangles crossing its edges clipped by a routine that kicks them; its end "b 6" into the lit mesh | `litMesh` (the GPU clips) |
+| skinning (154 pairs; at 149 in the hub and Beat Freak, at 681 in Beat Freak's song) | +0 / +2 / +4 | blends each vertex by four bone matrices with its weights, normalises the normal, writes both back; its end "b 6" into the lit mesh, which draws the batch | `skin` then `litMesh` (below) |
 | end of frame (0, 129 pairs, uploaded after the 3D; BASE 0, OFFSET 384) | 1 / 14 | 1: the nine quadwords unpacked at TOP, the first stored at 128 and 512; 14: kicks the two quadwords at TOP + 256 (a GIF packet) as they are | the same stores; `kick` (XGKICK as data: the packet's tags to EOP) |
-| the cull image again, 153 pairs lower (after Beat Freak's song) | 149 / 152 / 155 | the same code, its end (376) patched "b 6" into the lit mesh | `cull` then `litMesh` |
+| the cull image again, at 149 (after Beat Freak's song) and at 681 (Kung Foo) | +0 / +3 / +6 | the same code, its end (376) patched "b 6" into the lit mesh | `cull` then `litMesh` |
 | the cull image again, 532 pairs higher | 834 / 837 / 840 | the same code on the same batches (the medallions); its relocated end, 1061, is patched "b 308" into the clip pass uploaded at 302, which ends "b 6" in the lit mesh | `cull` then `litMesh` |
 
 **The VIF fill (the fix that brought most of the 3D):** the game writes its vertices' colours with STCYCL CL 0, WL 1
@@ -337,6 +341,24 @@ Also seen on the same walk, after the song (frames 6,000 to 6,600, the score scr
 behind its panel, where there was only the background colour. With it, every program start on the walk from boot to
 the hub after Beat Freak is answered. A save state loaded at frame 3,200 stalls at 3,431 in
 `SOUND_EndCommand` (the sound side does not resume from the state); runs from boot do not.
+
+### Kung Foo, and one recogniser for every address (2026-12-03)
+
+`tools/pads/kungfoo_walk.txt` is the hub walk with RIGHT at the game list, so it goes into Kung Foo. It showed two
+families of unanswered starts: the clip pass uploaded at 302 (entries 302 / 304 / 306) and the cull at 681 (681 / 684
+/ 687). Before, the sky behind "Round 1" was black and the pagoda towers were missing; now both draw.
+
+Instead of one more address per screen, `runtime/eyetoy_vu1.cpp` now keeps, per upload, its address (`g_uploadAt`) and
+its kind (`g_kinds`, by the upload's hash), recognised by its first instructions relative to that address. A start is
+answered by its offset from the upload.
+
+The general recogniser also corrected an old mistake. The hub's 154-pair program at 149, which had been taken for a
+"hub form" of the clip pass and drawn through the lit mesh alone, is the skinning pass: the same words as the one at
+681, with its MTIR at +24. In the hub it poses the mascot and animates the motion buttons' progress pies (Start, Back,
+Select). They had been drawn in their rest pose, as full pies. Now they are empty rings that fill as the test camera
+waves over them (`EYETOY_CAMERA_WAVE=218,26,2050-2700` with `to_start.txt`) and turn yellow when the button fires. The
+README's hub, character and difficulty screenshots are re-captured. Both walks (Beat Freak to 6,700 frames, Kung Foo to
+6,700) answer every program start.
 
 ## The window build: sound and controls (2026-12-02)
 

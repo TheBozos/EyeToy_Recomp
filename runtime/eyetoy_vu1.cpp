@@ -348,13 +348,23 @@ namespace eyetoy::vu1
             eyetoy::gs::packets(packet.data(), packet.size());
         }
 
-        // The end of the frame's program (0, 129 pairs; uploaded after the frame's 3D, with BASE 0 and OFFSET 384): entry
-        // 1 takes the nine quadwords unpacked at TOP and stores the first at 128 and 512 (for the programs after it);
-        // entry 14 kicks the two quadwords unpacked at TOP + 256 (a GIF packet) as they are.
-        uint64_t g_frameEndImage = 0;
-
-        // The images answered so far: a hash of the upload and the program's entry.
-        uint64_t g_litMeshImage = 0, g_cullImage = 0, g_clipImage = 0, g_skinImage = 0;
+        // The programs answered. Each MPG upload is known by a hash of its words and recognised by its own instructions,
+        // relative to where it is uploaded: the game uploads the same program at different addresses on different
+        // screens (the cull at 149, 302, 681 and 834; the clip pass at 149 and 302), and VU branches are relative to
+        // the PC. An entry is the start's offset from that upload's address.
+        enum class Kind : uint8_t
+        {
+            None,
+            LitMesh,  // entries +0 / +2 / +4: the batch at 0 / 256 / 512
+            FrameEnd, // the end of the frame's program (129 pairs; uploaded after the 3D, BASE 0, OFFSET 384): entry +1
+                      // takes the nine quadwords unpacked at TOP and stores the first at 128 and 512 (for the programs
+                      // after it); +14 kicks the two quadwords unpacked at TOP + 256 (a GIF packet) as they are
+            Cull,     // entries +0 / +3 / +6; its end patched "b 6" (or into the clip pass) on to the lit mesh
+            Clip,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh
+            Skin,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh
+        };
+        std::map<uint64_t, Kind> g_kinds;
+        uint16_t g_uploadAt[2048] = {}; // the address of the upload each pair came from
 
         uint64_t hashWords(const uint32_t *w, uint32_t n)
         {
@@ -364,38 +374,35 @@ namespace eyetoy::vu1
             return h;
         }
 
-        // An upload recognised by what its first pairs are: the lit mesh begins with its three entries (b 7 and
-        // iaddiu vi2 0 / 256 / 512) then ilw.w vi2, 776 and iaddiu vi6, 0.
         void recognise(uint32_t at, uint32_t pairs, uint64_t hash)
         {
-            // lower words: pair 0 "b 7" (0x40000006), pair 1 "iaddiu vi2, vi0, 0" (0x10020000), pair 6
-            // "ilw.w vi2, 776(vi0)" (0x08220308)
-            if (at == 0 && pairs >= 150 && g_micro[0] == 0x40000006u && g_micro[2] == 0x10020000u &&
-                g_micro[12] == 0x08220308u)
-                g_litMeshImage = hash;
-            // The end of the frame's program: pair 1 "xtop vi1" (0x800106bc), pair 16 "xgkick vi1" (0x80000efc).
-            if (at == 0 && pairs == 129 && g_micro[2] == 0x800106bcu && g_micro[32] == 0x80000efcu)
-                g_frameEndImage = hash;
-            // The back-face cull pass (302, 230 pairs; entries 302 / 305 / 308 for the batch at 0 / 256 / 512): cull()
-            // above. Pair 302 "iaddiu vi2, vi0, 0", 303 "b 312".
-            if (at == 302 && pairs >= 230 && g_micro[604] == 0x10020000u && g_micro[606] == 0x40000008u)
-                g_cullImage = hash;
-            // The clip pass (149, 154 or 254 pairs; entries 149 / 151 / 153): ADC on the triangles outside the frustum,
-            // and (the 254-pair form) the triangles crossing its edges clipped by a routine at 425 (the image at 403)
-            // that kicks the clipped polygons itself. The PC's GPU clips: what remains, the triangles reaching behind
-            // the eye, is the lit mesh's (above). Pair 149
-            // "b 156", 150 "iaddiu vi13, vi0, 0", 155 "ilw.w vi13, 776(vi0)".
-            // Two forms: the hub's (154 pairs, the batch's address in vi12: flags only) and the mini-games' (254 pairs,
-            // vi13, with the clipper). Pair 149 "b 156", 150 "iaddiu vi12 / vi13, vi0, 0", 155 "ilw.w vi12 / vi13, 776".
-            if (at == 149 && pairs >= 150 && g_micro[298] == 0x40000006u &&
-                ((g_micro[300] == 0x100c0000u && g_micro[310] == 0x082c0308u) ||
-                 (g_micro[300] == 0x100d0000u && g_micro[310] == 0x082d0308u)))
-                g_clipImage = hash;
-            // The skinning pass (681, 154 pairs): pair 681 "b 688", 682 "iaddiu vi12, vi0, 0", 687 "ilw.w vi12,
-            // 776(vi0)", 705 "mtir vi9, vf14x" (the first bone's address from the normal).
-            if (at == 681 && pairs >= 152 && g_micro[1362] == 0x40000006u && g_micro[1364] == 0x100c0000u &&
-                g_micro[1374] == 0x082c0308u && g_micro[1410] == 0x800973fcu)
-                g_skinImage = hash;
+            const auto lower = [at](uint32_t rel) { return g_micro[((at + rel) & 0x7FF) * 2]; };
+            Kind kind = Kind::None;
+            // The lit mesh: +0 "b +7" (0x40000006), +1 "iaddiu vi2, vi0, 0" (0x10020000), +6 "ilw.w vi2, 776(vi0)".
+            if (pairs >= 150 && lower(0) == 0x40000006u && lower(1) == 0x10020000u && lower(6) == 0x08220308u)
+                kind = Kind::LitMesh;
+            // The end of the frame's program: +1 "xtop vi1" (0x800106bc), +16 "xgkick vi1" (0x80000efc).
+            else if (pairs == 129 && lower(1) == 0x800106bcu && lower(16) == 0x80000efcu)
+                kind = Kind::FrameEnd;
+            // The back-face cull (230 pairs): +0 "iaddiu vi2, vi0, 0", +1 "b +10".
+            else if (pairs >= 230 && lower(0) == 0x10020000u && lower(1) == 0x40000008u)
+                kind = Kind::Cull;
+            // The skinning pass (154 pairs): +0 "b +7", +1 "iaddiu vi12, vi0, 0", +6 "ilw.w vi12, 776(vi0)", +24
+            // "mtir vi9, vf14x" (the first bone's address from the normal).
+            else if (pairs >= 152 && lower(0) == 0x40000006u && lower(1) == 0x100c0000u && lower(6) == 0x082c0308u &&
+                     lower(24) == 0x800973fcu)
+                kind = Kind::Skin;
+            // The clip pass: ADC on the triangles outside the frustum and (the 254-pair form) the triangles crossing its
+            // edges clipped by a routine that kicks the clipped polygons itself. The PC's GPU clips: what remains, the
+            // triangles reaching behind the eye, is the lit mesh's. Two forms: the hub's (154 pairs, the batch's address
+            // in vi12: flags only) and the mini-games' (254 pairs, vi13, with the clipper). +0 "b +7", +1 "iaddiu vi12 /
+            // vi13, vi0, 0", +6 "ilw.w vi12 / vi13, 776(vi0)".
+            else if (pairs >= 150 && lower(0) == 0x40000006u &&
+                     ((lower(1) == 0x100c0000u && lower(6) == 0x082c0308u) ||
+                      (lower(1) == 0x100d0000u && lower(6) == 0x082d0308u)))
+                kind = Kind::Clip;
+            if (kind != Kind::None)
+                g_kinds[hash] = kind;
         }
 
         void start(uint32_t pair)
@@ -405,43 +412,54 @@ namespace eyetoy::vu1
             f.itop = f.itops;
             f.dbf = !f.dbf;
             f.tops = f.base + (f.dbf ? f.offset : 0);
-            const uint64_t image = g_imageOf[pair & 0x7FF];
-            Start &s = g_starts[{image, pair & 0x7FF}];
+            pair &= 0x7FF;
+            const uint64_t image = g_imageOf[pair];
+            Start &s = g_starts[{image, pair}];
             ++s.count;
             bool done = false;
-            // The lit mesh: entries 0, 2, 4 (batches at 0, 256, 512): its first pairs say which upload it is.
-            if (image && image == g_litMeshImage && (pair == 0 || pair == 2 || pair == 4))
-                done = litMesh(pair * 128);
-            if (image && image == g_frameEndImage && (pair == 1 || pair == 14))
+            const auto known = g_kinds.find(image);
+            const Kind kind = image && known != g_kinds.end() ? known->second : Kind::None;
+            const uint32_t rel = (pair - g_uploadAt[pair]) & 0x7FF;
+            switch (kind)
             {
-                if (pair == 1)
+            case Kind::LitMesh:
+                if (rel == 0 || rel == 2 || rel == 4)
+                    done = litMesh(rel / 2 * 256);
+                break;
+            case Kind::FrameEnd:
+                if (rel == 1)
                 {
                     std::memcpy(g_mem + 16 * 128, g_mem + 16 * (f.top & 0x3FF), 16);
                     std::memcpy(g_mem + 16 * 512, g_mem + 16 * (f.top & 0x3FF), 16);
+                    done = true;
                 }
-                else
+                else if (rel == 14)
+                {
                     kick(f.top + 256);
-                done = true;
+                    done = true;
+                }
+                break;
+            case Kind::Cull: // the passes before the lit mesh go on into it, on the same batch
+                if (rel == 0 || rel == 3 || rel == 6)
+                {
+                    cull(rel / 3 * 256);
+                    done = litMesh(rel / 3 * 256);
+                }
+                break;
+            case Kind::Skin:
+                if (rel == 0 || rel == 2 || rel == 4)
+                {
+                    skin(rel / 2 * 256);
+                    done = litMesh(rel / 2 * 256);
+                }
+                break;
+            case Kind::Clip:
+                if (rel == 0 || rel == 2 || rel == 4)
+                    done = litMesh(rel / 2 * 256);
+                break;
+            case Kind::None:
+                break;
             }
-            // The passes before the lit mesh go on into it (their last pair: an upload "b 6"), on the same batch.
-            // The cull image is also uploaded 532 pairs higher (entries 834 / 837 / 840, the same batches) and, after
-            // Beat Freak's song (the results, the way back to the hub), 153 pairs lower (149 / 152 / 155, its end at 376
-            // patched "b 6" the same way): the same answer.
-            const uint32_t cullBase = pair >= 834 ? 834 : pair >= 302 ? 302 : 149;
-            if (image && image == g_cullImage && pair >= cullBase && pair <= cullBase + 6 && (pair - cullBase) % 3 == 0)
-            {
-                const uint32_t batch = ((pair - cullBase) / 3) * 256;
-                cull(batch);
-                done = litMesh(batch);
-            }
-            if (image && image == g_skinImage && (pair == 681 || pair == 683 || pair == 685))
-            {
-                const uint32_t batch = (pair - 681) / 2 * 256;
-                skin(batch);
-                done = litMesh(batch);
-            }
-            if (image && image == g_clipImage && (pair == 149 || pair == 151 || pair == 153))
-                done = litMesh((pair - 149) / 2 * 256);
             s.answered = s.answered || done;
         }
     } // namespace
@@ -485,6 +503,7 @@ namespace eyetoy::vu1
                     g_micro[((at + k) & 0x7FF) * 2] = w32(i + k * 2);
                     g_micro[((at + k) & 0x7FF) * 2 + 1] = w32(i + k * 2 + 1);
                     g_imageOf[(at + k) & 0x7FF] = h;
+                    g_uploadAt[(at + k) & 0x7FF] = static_cast<uint16_t>(at);
                 }
                 recognise(at, n, h);
                 i += size_t(n) * 2;
