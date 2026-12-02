@@ -18,7 +18,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -118,6 +120,7 @@ namespace eyetoy::gs
         };
         std::unordered_map<uint64_t, Cached> g_textures;
         uint64_t g_frame = 0; // the frames begun (texture dumps)
+        std::map<std::tuple<uint64_t, uint64_t, uint64_t, uint64_t>, uint64_t> g_texTrace;
 
         uint32_t expand16(uint32_t c)
         {
@@ -305,8 +308,22 @@ namespace eyetoy::gs
             const uint32_t ztst = (c.test >> 17) & 3;
             m.depthTest = ((c.test >> 16) & 1) && ztst >= 2;
             m.depthWrite = !((c.zbuf >> 32) & 1) && ((c.test >> 16) & 1);
-            m.clampU = (c.clamp & 3) == 1;
-            m.clampV = ((c.clamp >> 2) & 3) == 1;
+            // CLAMP: WMS / WMT 0 repeat, 1 clamp, 2 REGION_CLAMP (MINU 4-13, MAXU 14-23, MINV 24-33, MAXV 34-43, in
+            // texels): the texture sampled only inside that region, as the GS's camera picture is (its 320 x 240 inside
+            // a 512 x 256 texture, which the medallions' reflections are clamped to).
+            const uint32_t wms = c.clamp & 3, wmt = (c.clamp >> 2) & 3;
+            m.clampU = wms == 1 || wms == 2;
+            m.clampV = wmt == 1 || wmt == 2;
+            if (wms == 2 || wmt == 2)
+            {
+                const float tw = float(1u << ((c.tex0 >> 26) & 0xF)), th = float(1u << ((c.tex0 >> 30) & 0xF));
+                const float minu = float((c.clamp >> 4) & 0x3FF), maxu = float((c.clamp >> 14) & 0x3FF);
+                const float minv = float((c.clamp >> 24) & 0x3FF), maxv = float((c.clamp >> 34) & 0x3FF);
+                m.uvBounds[0] = wms == 2 ? minu / tw : 0.0f;
+                m.uvBounds[1] = wmt == 2 ? minv / th : 0.0f;
+                m.uvBounds[2] = wms == 2 ? (maxu + 1.0f) / tw : 1.0f;
+                m.uvBounds[3] = wmt == 2 ? (maxv + 1.0f) / th : 1.0f;
+            }
             m.nearest = !((c.tex1 >> 5) & 1);
             m.textureFunction = static_cast<Material::TextureFunction>((c.tex0 >> 35) & 3);
             m.textureAlpha = ((c.tex0 >> 34) & 1) && g_fixAlpha < 0;
@@ -368,6 +385,10 @@ namespace eyetoy::gs
                 return;
             }
             ++g_counts.prims;
+            // EYETOY_TRACE_TEX=<frame>: that frame's triangles by TEX0, CLAMP, ALPHA, PRIM (study)
+            static const uint64_t traceTex = [] { const char *v = std::getenv("EYETOY_TRACE_TEX"); return v ? std::strtoull(v, nullptr, 0) : 0ull; }();
+            if (traceTex && g_frame == traceTex && type >= 3 && type <= 5)
+                ++g_texTrace[{c.tex0, c.clamp, c.alpha, attrs}];
             const bool textured = (attrs >> 4) & 1;
             std::shared_ptr<const Texture> tex = textured ? texture(c.tex0) : nullptr;
             const uint64_t key = (attrs & 0x7F8) ^ (c.tex0 * 31) ^ (c.alpha * 131) ^ (c.test * 1031) ^ (c.clamp * 7) ^
@@ -656,6 +677,12 @@ namespace eyetoy::gs
     void endFrame()
     {
         flush();
+        for (const auto &[k, n] : g_texTrace)
+            std::printf("[eyetoy:tex] frame %llu: TEX0 %016llx CLAMP %llx ALPHA %llx PRIM %llx: %llu triangles%c",
+                        static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(std::get<0>(k)),
+                        static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)),
+                        static_cast<unsigned long long>(std::get<3>(k)), static_cast<unsigned long long>(n), 10);
+        g_texTrace.clear();
         if (std::find(g_screenFbps.begin(), g_screenFbps.end(), g_lastFbp) == g_screenFbps.end() && g_screenFbps.size() < 4)
             g_screenFbps.push_back(g_lastFbp);
         const uint64_t sc = g_s.ctx[0].scissor;

@@ -279,7 +279,13 @@ answered; the hub's 3D (the EyeToy Play logo, the mascot, the buttons, the medal
 yet: the skinning pass (681, seen in some scenes), the medallions' reflective pass, render-to-texture (draws into a
 frame buffer that is not shown, learnt as the last primitive's FRAME of each frame, are left out, and so are draws
 sampling such a target). `EYETOY_DUMP_TEXTURES=<frame>:<dir>` writes a frame's decoded textures (the swizzled T8
-portraits decode right).
+portraits decode right); `EYETOY_TRACE_TEX=<frame>` lists that frame's triangles by TEX0, CLAMP, ALPHA and PRIM.
+CLAMP's REGION_CLAMP is the renderer's `uvBounds`.
+
+Open: the medallions' rims and sides (character and difficulty selection) look noisy. They are untextured blended
+strips (PRIM 0x4c, about 3,200 triangles a medallion), so the noise is in their vertex colours: those come from the
+masked CL 0 fill (ROW for some components, the rest write-protected), and what the protected components hold there is
+the next thing to check (the medallions' colour data, ROW / COL, the mask).
 
 ## Stages
 
