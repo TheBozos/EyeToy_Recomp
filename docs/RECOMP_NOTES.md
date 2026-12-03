@@ -339,8 +339,8 @@ Also seen on the same walk, after the song (frames 6,000 to 6,600, the score scr
 152 / 155 of the cull image's upload. It is the back-face cull again, uploaded 153 pairs lower, its end (376) patched
 "b 6" into the lit mesh: the same answer (cull, then `litMesh`). The score screen's 3D room (the DJ booth) now draws
 behind its panel, where there was only the background colour. With it, every program start on the walk from boot to
-the hub after Beat Freak is answered. A save state loaded at frame 3,200 stalls at 3,431 in
-`SOUND_EndCommand` (the sound side does not resume from the state); runs from boot do not.
+the hub after Beat Freak is answered. A save state loaded at frame 3,200 stalled at 3,431 in
+`SOUND_EndCommand` (the sound side did not resume from the state; fixed below, "Save states").
 
 ### Kung Foo, and one recogniser for every address (2026-12-03)
 
@@ -474,3 +474,21 @@ second run with the same folder opens it (OpenFile 2) and loads it (MCS_FILE_LOA
 4. Runtime: answer each kernel and library call; `wadlink0:`; first boot to the menus with no camera.
 5. Native drawing and sound, movies, memory cards, input.
 6. The camera path (above), then the headless route bot on the synthetic camera, then the player zip and launcher.
+
+## Save states: the port's part (2026-12-03)
+
+The engine saves its own state (the EE, its RAM, the libraries) and a section per port that asks for one
+(`Port::stateSections`). This port asked for none, so a state left out everything kept outside the EE: the compiled
+sound modules (LIBSD, SDRDRV, MSTR61D: their IOP memory, threads and the mixer), VU1's memories with the programs the
+game uploaded once per world, the GS translator's memory (the textures) and registers, WADLINK's open files and the
+frame count. Loaded, the game ran on with all of it as boot left it: a load at frame 3,200 stalled at 3,431 in
+`SOUND_EndCommand`, waiting for a sound driver that did not know the commands before it.
+
+`installState` (`runtime/eyetoy_audio.cpp`, after Amplitude_Recomp's) adds an "eyetoy" section: the compiled sound
+modules (`CompiledLibraries::serialize`), then a nested "port" part: `vu1::serialize` (VIF1's registers, VU1's data and
+code memories, each pair's upload and the uploads' kinds, the registers the sprite and burst programs keep between
+starts), `gs::serialize` (the GS's memory, registers, an IMAGE transfer in progress, the screens learnt; the decoded
+textures are dropped on load and decoded again), `serializeWad` (open files by name and position) and the frame count.
+The camera's state is the game's (in its RAM). A state written before this is refused. Checked on the Beat Freak walk:
+saved at 3,200 (40 MB), loaded, it runs on to 3,900 drawing the dancers as the run from boot does, every program start
+answered, and its music plays on.

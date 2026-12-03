@@ -11,6 +11,7 @@
 #include "eyetoy_gs.h"
 #include "eyetoy_gs_layout.h"
 #include "bozo/render/renderer.h"
+#include "bozo/state.h"
 #include "bozo/render/texture.h"
 #include <algorithm>
 #include <array>
@@ -761,5 +762,32 @@ namespace eyetoy::gs
                         static_cast<unsigned long long>(g_counts.uploads), static_cast<unsigned long long>(g_counts.uploadBytes / 1024),
                         static_cast<unsigned long long>(g_counts.skipped));
         g_counts = Counts{};
+    }
+    void serialize(bozo::state::Archive &a)
+    {
+        using bozo::state::io;
+        io(a, g_mem);
+        io(a, g_pageGeneration);
+        io(a, g_generation);
+        bozo::state::pod(a, g_s);
+        bozo::state::pod(a, g_image);
+        io(a, g_screenWidth);
+        io(a, g_screenHeight);
+        io(a, g_depthMax);
+        io(a, g_screenFbps);
+        io(a, g_targetFbps);
+        io(a, g_lastFbp);
+        io(a, g_frame);
+        if (a.loading())
+        {
+            // Saved between frames: nothing queued. The textures decoded from the old memory are dropped.
+            g_textures.clear();
+            g_queue.clear();
+            g_batch.vertices.clear();
+            g_batch.texture.reset();
+            g_batch.key = ~0ull;
+            g_fixAlpha = -1;
+            g_inFrame = false;
+        }
     }
 } // namespace eyetoy::gs

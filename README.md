@@ -75,7 +75,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
 | The camera: a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |
-| Save states, player release | ⏳ |
+| Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
+| Player release | ⏳ |
 | Linux build | ⏳ |
 
 ✅ works · 🔧 in progress · ⏳ not reached yet

@@ -12,6 +12,7 @@
 // Natively, KickDMA reads both chains (Chain below) into their steps and the frame is done when it returns: nothing is
 // written to a DMA register and no interrupt is raised. The steps are what the native renderer draws from (next).
 #include "eyetoy_port.h"
+#include "bozo/state.h"
 #include "eyetoy_gs.h"
 #include "eyetoy_vu1.h"
 #include "bozo/render/renderer.h"
@@ -287,6 +288,8 @@ namespace eyetoy
             ctx->pc = ctx->r[31].uw[0];
         }
     } // namespace
+
+    void serializeRender(bozo::state::Archive &a) { bozo::state::io(a, g_frames); }
 
     uint64_t gameFrames() { return g_frames; }
 

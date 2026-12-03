@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstddef>
 
+namespace bozo::state { class Archive; }
+
 namespace eyetoy::gs
 {
     // A frame's drawing: begin, the packets in the order the GS takes them, end (publishes the frame).
@@ -13,4 +15,6 @@ namespace eyetoy::gs
     void endFrame();
     // EYETOY_TRACE_GS=1: a line per frame (primitives, batches, textures decoded, uploads).
     void report(uint64_t frame);
+    // A save state's part: the GS's memory and registers, the screens learnt. The texture cache is rebuilt on load.
+    void serialize(bozo::state::Archive &a);
 }

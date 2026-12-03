@@ -6,6 +6,9 @@
 // runtime/amp_audio.cpp.
 #include "eyetoy_audio_modules.h"
 #include "eyetoy_port.h"
+#include "eyetoy_gs.h"
+#include "eyetoy_vu1.h"
+#include "bozo/state.h"
 #include "bozo/audio/mixer.h"
 #include "bozo/libs/cd.h"
 #include "bozo/libs/guest.h"
@@ -196,5 +199,27 @@ namespace eyetoy
             std::printf("[eyetoy:iop] module load not answered: %s\n", path.c_str());
             return -1;
         };
+    }
+
+    // Save states (after Amplitude_Recomp's amp_audio.cpp): the compiled sound modules (their memory, threads and the
+    // mixer), then the port's own state, nested. Without them a state loaded mid-game left MSTR61D where boot left it:
+    // a load at frame 3,200 stalled at 3,431 in SOUND_EndCommand. A state written without the port's part is refused.
+    void installState(bozo::state::Sections &sections)
+    {
+        sections.add({"eyetoy",
+                      [](bozo::state::Archive &a)
+                      {
+                          sound->serialize(a);
+                          if (a.loading() && a.sectionLeft() == 0)
+                              throw bozo::state::Error("save state: written by an older build, without the port's "
+                                                       "state; it cannot run on (save it again with this build)");
+                          a.begin("port");
+                          vu1::serialize(a);
+                          gs::serialize(a);
+                          serializeWad(a);
+                          serializeRender(a);
+                          a.end();
+                      },
+                      [] { return sound ? sound->unsaveable() : std::string(); }});
     }
 } // namespace eyetoy

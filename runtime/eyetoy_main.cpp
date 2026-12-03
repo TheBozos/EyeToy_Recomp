@@ -144,6 +144,8 @@ int main(int argc, char **argv)
     bozo::ee::Dispatcher d(host);
     eyetoy::setLibraries(&host.libraries());
     eyetoy::installAudio(host.libraries());
+    if (auto *sections = host.stateSections())
+        eyetoy::installState(*sections);
     d.setFunctions(eyetoy_function_table, eyetoy_function_count, eyetoy_resume_table, eyetoy_resume_count);
     bozo::port::Registry registry;
     eyetoy::install(d.runtime(), registry);

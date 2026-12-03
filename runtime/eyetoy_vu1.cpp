@@ -6,6 +6,7 @@
 // it computes and hands the GIF packet it would kick to the GIF translator. A program not answered yet is counted.
 #include "eyetoy_vu1.h"
 #include "eyetoy_gs.h"
+#include "bozo/state.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -740,5 +741,21 @@ namespace eyetoy::vu1
             std::printf(" %llx/%x=%llu", static_cast<unsigned long long>(k.first), k.second, static_cast<unsigned long long>(n));
         std::printf("%c", 10);
         g_tags.clear();
+    }
+
+    void serialize(bozo::state::Archive &a)
+    {
+        using bozo::state::io;
+        bozo::state::pod(a, g_vif);
+        io(a, g_mem);
+        io(a, g_micro);
+        io(a, g_imageOf);
+        io(a, g_uploadAt);
+        io(a, g_kinds);
+        io(a, g_tpc);
+        io(a, g_frameCount);
+        io(a, g_spriteCamera);
+        bozo::state::pod(a, g_burst);
+        io(a, g_random);
     }
 } // namespace eyetoy::vu1

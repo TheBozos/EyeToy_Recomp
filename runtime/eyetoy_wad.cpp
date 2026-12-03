@@ -12,6 +12,7 @@
 #include "bozo/libs/cd.h"
 #include "bozo/libs/guest.h"
 #include "bozo/libs/sif.h"
+#include "bozo/state.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -275,6 +276,36 @@ namespace eyetoy
             return false;
         out.resize(it->second.size);
         return it->second.size == 0 || readPack(libraries, it->second.offset, it->second.size, out.data());
+    }
+
+    // The open files by name (their entries are the index's, read again from the disc after a load).
+    void serializeWad(bozo::state::Archive &a)
+    {
+        using bozo::state::io;
+        std::vector<std::pair<int32_t, std::pair<std::string, uint32_t>>> open;
+        if (!a.loading())
+            for (const auto &[fd, o] : g_wad.open)
+                for (const auto &[name, entry] : g_wad.files)
+                    if (&entry == o.entry)
+                    {
+                        open.push_back({fd, {name, o.position}});
+                        break;
+                    }
+        io(a, open);
+        io(a, g_wad.next);
+        if (a.loading())
+        {
+            g_wad.open.clear();
+            if (!open.empty() && !load(*libraries()))
+                throw bozo::state::Error("save state: DATA.WAD is not readable");
+            for (const auto &[fd, file] : open)
+            {
+                const auto it = g_wad.files.find(file.first);
+                if (it == g_wad.files.end())
+                    throw bozo::state::Error("save state: DATA.WAD has no " + file.first);
+                g_wad.open[fd] = Open{&it->second, file.second};
+            }
+        }
     }
 
     void installWad(bozo::libs::Libraries &libraries)

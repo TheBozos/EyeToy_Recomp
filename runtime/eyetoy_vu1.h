@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace bozo::state { class Archive; }
+
 namespace eyetoy::vu1
 {
     // A step's VIF1 codes (the chain's tags' upper halves and payloads, as the channel sends them with TTE): DIRECT
@@ -11,4 +13,7 @@ namespace eyetoy::vu1
     void stream(const uint8_t *data, size_t bytes);
     // EYETOY_TRACE_VU1=1: the program starts by image and entry, answered or not, every 300 frames.
     void report(uint64_t frame);
+    // A save state's part: VIF1's registers, VU1's memories, the uploads and their kinds, the registers the programs
+    // keep between starts.
+    void serialize(bozo::state::Archive &a);
 }

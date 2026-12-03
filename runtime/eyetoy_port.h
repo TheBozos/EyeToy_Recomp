@@ -37,4 +37,9 @@ namespace eyetoy
     void traceThreads(Runtime *rt, uint64_t frame);
     // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.
     void traceRpc(uint64_t frame);
+    // Save states: the port's own part (the compiled sound modules, VU1, the GS, WADLINK's open files, the frame count),
+    // a section of the engine's state (runtime/eyetoy_audio.cpp). Each file's piece:
+    void installState(bozo::state::Sections &sections);
+    void serializeWad(bozo::state::Archive &a);
+    void serializeRender(bozo::state::Archive &a);
 } // namespace eyetoy
