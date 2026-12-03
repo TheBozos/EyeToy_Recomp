@@ -855,5 +855,6 @@ Tested from a test zip (`0.1.0-test.1`, 144 MB) unzipped into a folder with a sp
 pins): the launcher's `--version` and `--self-check`, the disc check (the real disc accepted, a file of zeros
 refused), the whole build offline (configure 3 min, the compile about 6 min alone on 16 threads), the staged game's
 hidden hub walk byte-identical to the development build at five frames, and the intro movie decoded by the kit's
-FFmpeg. Not yet: the launcher's window clicked through by a player, the EyeToy driver prompt from the release build,
+FFmpeg. Then by hand, from a second test zip (`0.1.0-test.2`): the launcher's Prepare (5 min 19 s: configure 109 s,
+tools 23 s, compile 162 s, on a PC shared with other builds) and Play with the EyeToy. Not yet:
 the release workflow on GitHub (it needs a tag, the owner's go).

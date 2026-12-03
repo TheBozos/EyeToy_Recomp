@@ -90,7 +90,7 @@ pattern): no real camera is ever opened.
 | The Playroom: all fourteen camera effects reached from the main menu and drawn over a clip camera; covering the lens goes back to the hub | ✅ |
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
 | Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |
-| Player release (Windows): `EyeToy Launcher.exe` prepares the game from your disc with the bundled build kit, then starts it; a test zip built from the release tooling, prepared offline from the disc; its pictures match the development build's byte for byte. Not published yet | 🔧 |
+| Player release (Windows): `EyeToy Launcher.exe` prepares the game from your disc with the bundled build kit, then starts it; a test zip built from the release tooling, prepared offline from the disc; its pictures match the development build's byte for byte; the launcher clicked through by hand (Prepare in 5 min 19 s, Play with the EyeToy). Not published yet | 🔧 |
 | Linux build: compiles and runs (Ubuntu under WSL); its pictures match Windows'. The EyeToy and webcams through Video4Linux2 (the kernel's gspca_ov519 for the EyeToy): written, not tried on a real Linux PC yet | 🔧 |
 
 ✅ works · 🔧 in progress · ⏳ not reached yet
