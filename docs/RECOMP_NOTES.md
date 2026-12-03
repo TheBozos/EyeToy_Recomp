@@ -466,6 +466,40 @@ unless given `--card-dir`, so a test never touches the player's saves; `EYETOY_M
 memory too. Checked headless: a first run's hub walk creates the progress file (OpenFile -4, then MCS_CREATE_FILE); a
 second run with the same folder opens it (OpenFile 2) and loads it (MCS_FILE_LOAD).
 
+## Speed (2026-12-03)
+
+Before: the hub ran at about 22 frames/s in the window with the renderer in lockstep, and a headless run took 43 s for
+the 2,400 frames of the hub walk. `tools/sample_profile.py` (a sampling profiler: it suspends the threads every few
+ms and maps their instruction pointers to the executable's symbols) showed where the main thread's time went:
+
+- **The loading thread's idle loop, about 40%.** WorldManager's loading thread (`LoadingThreadFunc` 0x13bbb0) waits
+  for a world to load by polling: while the pending world (the byte at gp-0x7d34) is -1 it calls
+  `RotateThreadReadyQueue(20)` and looks again. On the console that only fills the EE's idle time; here every pass is a
+  kernel call, and the scheduler went round it until the next event: 239 million kernel calls in the walk, about
+  100,000 a frame. `runtime/eyetoy_threads.cpp` answers `RotateThreadReadyQueue` 0x10b0d0 as the kernel does
+  (`bozo::port::rotateReadyQueue`, then the switch, as TMB_Recomp does). When the loading thread's poll finds nothing
+  pending and no other thread is ready, only an event can end the wait, so the EE clock goes to the next event at once
+  (`accountCycles`), as the dispatcher idles when every thread waits (Shinobido_WOTN_Recomp does the same for its
+  frame-end wait). Now there are two polls a frame and 11,835 kernel calls in the walk. `EYETOY_IDLE_LOOP=1` keeps the
+  loop as it was; `EYETOY_TRACE_IDLE=1` counts the polls.
+- **Texture uploads, about 30%.** The hub sends 1 to 1.7 MB of textures every frame, most of them the same data to the
+  same place (a 256 x 1024 T4 texture twice a frame, among others). Each pixel went through a format switch and the
+  swizzle per pixel, and every upload moved its pages' generation, so 17 or 18 textures were decoded again each frame.
+  Now (`runtime/eyetoy_gs.cpp`):
+  - a page's generation moves only when an upload changes its contents;
+  - CT32, T8 and T4 data are written a row at a time (the row's blocks and columns looked up once);
+  - a transfer sent whole in one IMAGE tag is remembered by its place (BITBLTBUF, TRXPOS and TRXREG as the GS reads
+    them: the game leaves float bits in the fields the GS ignores, which change from frame to frame), a hash of its data
+    and its pages' generations. Sent again while those pages are as it left them, it is passed over.
+  In the hub, 33 to 40 of the 42 to 56 uploads a frame are passed over, and 3 to 6 textures are decoded a frame.
+  `EYETOY_TRACE_UPLOADS=<frame>` lists a frame's transfers.
+
+After: the hub walk takes 14 s headless. In the hidden window with the renderer in lockstep the hub runs at 62 to 70
+frames/s, Kung Foo at 125 to 195 and Disco Stars at 87 to 98 (one PC; other work was running on it).
+The last pictures of the hub walk and all eleven mini-game walks are byte-identical to the previous build's. The
+recorded sound is the same, shifted by one or two samples from about 30 s in, because the sound driver's events
+come at slightly different times.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.

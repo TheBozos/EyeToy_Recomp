@@ -242,6 +242,7 @@ namespace eyetoy
             ctx->pc = ctx->r[31].uw[0];
             // A frame of the game's is drawn: the host's frame (pacing, the watchdog, the run's frame count).
             traceThreads(rt, g_frames);
+            traceIdle(g_frames);
             bozo::port::frameEnd(rt, ctx);
         }
 

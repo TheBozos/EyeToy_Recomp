@@ -24,5 +24,6 @@ namespace eyetoy
         installRender(rt, registry);
         installTrace(registry);
         installMovie(rt, registry);
+        installThreads(registry);
     }
 } // namespace eyetoy

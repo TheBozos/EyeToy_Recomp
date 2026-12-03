@@ -35,6 +35,10 @@ namespace eyetoy
     void mixMovieSound(int16_t *pcm, size_t frames);
     // EYETOY_TRACE_THREADS=n: the threads every n frames (called at each frame's end).
     void traceThreads(Runtime *rt, uint64_t frame);
+    // The loading thread's idle loop: RotateThreadReadyQueue answered, the clock taken to the next event while the
+    // thread only polls (runtime/eyetoy_threads.cpp). EYETOY_TRACE_IDLE=1: its count every 300 frames.
+    void installThreads(bozo::port::Registry &registry);
+    void traceIdle(uint64_t frame);
     // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.
     void traceRpc(uint64_t frame);
     // Save states: the port's own part (the compiled sound modules, VU1, the GS, WADLINK's open files, the frame count),

@@ -29,7 +29,8 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 sound driver and file system, plays its intro movies (decoded natively, picture and sound), reaches the **main menu**
 and runs all twelve mini-games with their music. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo,
 the mascot, the mini-games' models, skinned characters, particles) are drawn natively from the game's own display
-lists, VU1's programs answered in C++. The window build plays with sound and the PC's keyboard or gamepad. The menus
+lists, VU1's programs answered in C++. The window build plays at full speed with sound and the PC's keyboard or
+gamepad. The menus
 and games are made for the camera: so far they are tested with a moving test camera; the PC's webcam is next, and
 nothing has been played by hand yet.
 
@@ -78,6 +79,7 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | The camera: a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
+| Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |
 | Player release | ⏳ |
 | Linux build | ⏳ |
 
