@@ -493,3 +493,12 @@ textures are dropped on load and decoded again), `serializeWad` (open files by n
 The camera's state is the game's (in its RAM). A state written before this is refused. Checked on the Beat Freak walk:
 saved at 3,200 (40 MB), loaded, it runs on to 3,900 drawing the dancers as the run from boot does, every program start
 answered, and its music plays on.
+
+### Checked by recording (2026-12-03)
+
+- The intro movie's sound: a headless run from boot with the movies on (`--wav`) plays HOWNTSC1.PSS's sound from about
+  12 s in, at a steady level, to the end of the recording.
+- Rocket Rumble with the moving test camera: the hand (`EYETOY_CAMERA_WAVE`) at five places (the launchers at the
+  bottom corners, the sky) never met a rocket in flight, so the score stayed 0: the rockets cross at random and the
+  hand is a fixed 40 x 40 square. The flying rockets and the fireworks bursting at the top draw. A hit is left to a
+  test by hand.

@@ -25,11 +25,13 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**Early bring-up: the menus and much of the 3D draw.** The game boots through its IOP set-up, sound driver and file
-system, plays past the intro movies (not decoded yet: each ends at once) and reaches the **main menu** with a simulated
-camera. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo, the mascot, the mini-games' models) are drawn
-natively from the game's own display lists, VU1's programs answered in C++. The window build plays with sound and the
-PC's keyboard or gamepad; the menus themselves are made for the camera (a moving test camera and the PC's webcam are next).
+**Playable from boot to every mini-game, tested with a simulated camera.** The game boots through its IOP set-up,
+sound driver and file system, plays its intro movies (decoded natively, picture and sound), reaches the **main menu**
+and runs all twelve mini-games with their music. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo,
+the mascot, the mini-games' models, skinned characters, particles) are drawn natively from the game's own display
+lists, VU1's programs answered in C++. The window build plays with sound and the PC's keyboard or gamepad. The menus
+and games are made for the camera: so far they are tested with a moving test camera; the PC's webcam is next, and
+nothing has been played by hand yet.
 
 ### Screenshots
 
