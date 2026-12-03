@@ -33,6 +33,22 @@ namespace eyetoy
             case 17: return "GhostCatcher";
             case 18: return "UFO";
             case 19: return "RocketRumbleWorld";
+            // The Playroom's effects (the hub's screen 9 lists all but 30 and 33).
+            case 20: return "MaterialiseEffect";
+            case 21: return "NervousEffect";
+            case 22: return "CopyCatEffect";
+            case 23: return "SpiderEffect";
+            case 24: return "MirrorEffect";
+            case 25: return "BalloonEffect";
+            case 26: return "BeeEffect";
+            case 27: return "SparkleEffect";
+            case 28: return "LeafEffect";
+            case 29: return "SnowEffect";
+            case 30: return "CrystalBallEffect";
+            case 31: return "UnderWaterEffect";
+            case 32: return "BubbleEffect";
+            case 34: return "VirusFXWorld";
+            case 35: return "LiveVideoEffect";
             case 36: return "CreditsWorld";
             default: return id >= 20 && id <= 35 ? "a Playroom effect" : "?";
             }

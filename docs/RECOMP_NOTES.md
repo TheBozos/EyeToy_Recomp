@@ -601,3 +601,36 @@ motion seldom meets its bubbles. With the test hand (`EYETOY_CAMERA_WAVE=286,27,
 camera's picture, the bottom right of its screen) its motion button at (261, 7) counts 651 pixels each frame and the
 score reaches 1,000. Every mini-game answers the camera; none was played by hand.
 
+
+### The Playroom: fourteen camera effects (2026-12-03)
+
+The Playroom is the main menu carousel's entry to the left of Single Player Game: `HubMainMenu::ButtonPressed`'s
+jump table (0x37b0d0) sends entry 1 to hub screen 9, the global `HubPlayroomMenuScreen` built in its static
+initialiser (it derives from `HubGameSelectionScreen`). Its list is a table at 0x34e4b0, 12 bytes an effect: the
+effect's name text, its world, the mini-game whose score unlocks it (0xff: always open) and its icon. This release's
+`GameProfile::IsEffectUnlocked` returns 1, so all fourteen are open. Worlds 30 (`CrystalBallEffect`) and 33 are not
+in the table.
+
+`tools/pads/playroom_walk.txt` reaches the menu and starts Underwater; adding RIGHT presses before the last CROSS
+picks the others. All fourteen run with the clip camera (FFmpeg's `testsrc2`) for 40 seconds and draw over the
+camera's picture, the port unchanged:
+
+| World | Effect | Seen |
+|---|---|---|
+| 20 | Materialise | the picture dissolving into coloured dots |
+| 21 | Nervous | an 18-frame ring of pictures, one picked at random each frame (MT19937): jumps in time |
+| 22 | Copycat | a 36-frame ring: the picture 36 frames late |
+| 23 | Spider | a web and spiders |
+| 24 | Mirror | the picture bent |
+| 25 | Balloon | balloons |
+| 26 | Bee | a hive and bees |
+| 27 | Sparkle | green sparkles on the moving edges |
+| 28 | Leaf | falling leaves |
+| 29 | Snow | snowflakes and frost |
+| 31 | Underwater | the picture waving, fish and bubbles |
+| 32 | Bubble | soap bubbles |
+| 34 | VirusFX | the picture's colours burnt and smeared |
+| 35 | Live video | the camera's picture, mirrored |
+
+Holding a hand over the lens leaves an effect: a clip that turns black after 20 seconds (`Vision::IsCovered`) takes
+the Underwater effect back to the hub. The trace (`[eyetoy:world]`) now names the effect worlds.

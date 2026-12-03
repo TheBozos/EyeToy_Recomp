@@ -27,8 +27,8 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 **Playable from boot to every mini-game, tested with a simulated camera.** The game boots through its IOP set-up,
 sound driver and file system, plays its intro movies (decoded natively, picture and sound), reaches the **main menu**
-and runs all twelve mini-games with their music. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo,
-the mascot, the mini-games' models, skinned characters, particles) are drawn natively from the game's own display
+and runs all twelve mini-games with their music and the Playroom's fourteen camera effects. Its 2D (menus, text,
+icons, the camera's picture) and its 3D (the logo, the mascot, the mini-games' models, skinned characters, particles) are drawn natively from the game's own display
 lists, VU1's programs answered in C++. The window build plays at full speed with sound and the PC's keyboard or
 gamepad. The menus and games are made for the camera: so far they are tested with a moving test camera and a recorded
 clip; the PC's webcam is next, and nothing has been played by hand yet.
@@ -54,6 +54,8 @@ pattern): no real camera is ever opened.
 | Slap Stream: the clouds are VU1 sprites | Disco Stars |
 | ![Rocket Rumble: the countdown in a firework burst](docs/screenshots/rocketrumble_countdown.png) | ![The hub with a recorded clip as the camera: FFmpeg's test pattern](docs/screenshots/hub_clip.png) |
 | Rocket Rumble: a firework burst (VU1's random register) | A recorded clip as the camera (FFmpeg's test pattern, mirrored) |
+| ![The Playroom's menu over the clip camera](docs/screenshots/playroom_menu.png) | ![The Playroom's Underwater effect: the clip waving, fish and bubbles](docs/screenshots/playroom_underwater.png) |
+| The Playroom's menu | The Playroom: Underwater |
 
 | Milestone | |
 |---|:---:|
@@ -79,6 +81,7 @@ pattern): no real camera is ever opened.
 | The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE`: a `.y4m`, or any video Windows plays) drives the menus and the games | ✅ |
 | The camera: a PC webcam or the EyeToy itself with a Windows driver (`EYETOY_CAMERA=webcam`, window build only, opened when the game starts the camera): written, not tried with a camera yet | 🔧 |
 | Mini-games playable: all eleven walks score from a moving video as the camera (FFmpeg's test pattern); none played by hand yet | 🔧 |
+| The Playroom: all fourteen camera effects reached from the main menu and drawn over a clip camera; covering the lens goes back to the hub | ✅ |
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
 | Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |
 | Player release | ⏳ |
