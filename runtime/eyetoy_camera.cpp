@@ -12,12 +12,15 @@
 //
 // Camera sources (EYETOY_CAMERA): "none" (no camera: the game's own "camera unplugged" path, with sceCamera::init
 // answered -1 as a driver with nothing attached fails), "synthetic" (the default: a generated picture, no device is
-// opened), "clip:FILE" (a recorded clip, YUV4MPEG2: below). The PC's webcam comes later; a headless run never opens a
-// real camera.
+// opened), "clip:FILE" (a recorded clip: YUV4MPEG2 read here, below; any other video Windows plays, through Media
+// Foundation: runtime/eyetoy_camera_mf.cpp), "webcam[:N]" (the PC's webcam, in the window build only, opened when the
+// game starts the camera). A headless or hidden run never opens a real camera: the headless build has no webcam code.
+#include "eyetoy_camera_mf.h"
 #include "eyetoy_port.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -114,7 +117,9 @@ namespace eyetoy
             return true;
         }
 
-        enum class Source { None, Synthetic, Clip };
+        enum class Source { None, Synthetic, Clip, Video, Webcam };
+        bool g_webcamAllowed = false; // the window build, shown: set by eyetoy_main.cpp
+        int g_webcamIndex = 0;
         Source source()
         {
             static const Source s = [] {
@@ -124,13 +129,34 @@ namespace eyetoy
                     return Source::None;
                 if (name.rfind("clip:", 0) == 0)
                 {
-                    if (openClip(name.substr(5)))
+                    const std::string path = name.substr(5);
+                    std::string lower = path;
+                    for (char &ch : lower)
+                        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    const bool y4m = lower.size() >= 4 && lower.compare(lower.size() - 4, 4, ".y4m") == 0;
+                    if (y4m && openClip(path))
                         return Source::Clip;
+#ifdef _WIN32
+                    if (!y4m && cameramf::openFile(path))
+                        return Source::Video;
+#endif
                     std::fprintf(stderr, "[eyetoy:camera] the clip is not played: synthetic\n");
                     return Source::Synthetic;
                 }
+                if (name == "webcam" || name.rfind("webcam:", 0) == 0)
+                {
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+                    if (g_webcamAllowed)
+                    {
+                        g_webcamIndex = name.size() > 7 ? std::atoi(name.c_str() + 7) : 0;
+                        return Source::Webcam;
+                    }
+#endif
+                    std::fprintf(stderr, "[eyetoy:camera] no webcam in a headless or hidden run: synthetic\n");
+                    return Source::Synthetic;
+                }
                 if (name != "synthetic")
-                    std::fprintf(stderr, "[eyetoy:camera] EYETOY_CAMERA=%s is not a source (none, synthetic, clip:FILE): synthetic\n", name.c_str());
+                    std::fprintf(stderr, "[eyetoy:camera] EYETOY_CAMERA=%s is not a source (none, synthetic, clip:FILE, webcam[:N]): synthetic\n", name.c_str());
                 return Source::Synthetic;
             }();
             return s;
@@ -179,7 +205,7 @@ namespace eyetoy
             wr8(self + 0x24, state);
             std::printf("[eyetoy:camera] ov519VideoStream::init: format %u, size %u (%ux%u), %u fps: %s\n",
                         ctx->r[5].uw[0] & 0xFFu, size, rd32(self + 0x10), rd32(self + 0x14), ctx->r[7].uw[0],
-                        !state ? "no camera" : source() == Source::Clip ? "recorded clip" : "synthetic camera");
+                        !state ? "no camera" : source() == Source::Clip || source() == Source::Video ? "recorded clip" : source() == Source::Webcam ? "webcam" : "synthetic camera");
             ret(ctx, state ? state : -1);
         }
 
@@ -200,6 +226,16 @@ namespace eyetoy
             if (rd8(self + 0x24) >= 2)
                 wr8(self + 0x24, 3);
             g_streamStart = gameFrames();
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+            // The webcam opens when the game first starts the camera (and stays open for the session).
+            static bool tried = false;
+            if (source() == Source::Webcam && !tried)
+            {
+                tried = true;
+                if (!cameramf::openWebcam(g_webcamIndex))
+                    std::fprintf(stderr, "[eyetoy:camera] the webcam is not used: a grey picture\n");
+            }
+#endif
             ret(ctx, 0);
         }
         void streamStop(uint8_t *, R5900Context *ctx, Runtime *)
@@ -271,6 +307,15 @@ namespace eyetoy
             }
         }
 
+        // A Media Foundation picture (Y, Cb, Cr at full size) into the images (Y, Cr, Cb).
+        [[maybe_unused]] void blitFrame(uint32_t self, const cameramf::Frame &f)
+        {
+            blit16(rd32(self + 0x18), f.y.data(), f.width, f.height);
+            blit16(rd32(self + 0x1c), f.cr.data(), f.width, f.height);
+            blit16(rd32(self + 0x20), f.cb.data(), f.width, f.height);
+        }
+        [[maybe_unused]] cameramf::Frame g_webcamFrame;
+
         // EYETOY_CAMERA_WAVE=x,y[,from-to]: the synthetic picture's "hand": a bright 40 x 40 square at camera pixel
         // (x, y) of the 320 x 240 picture, swinging 16 pixels side to side every camera frame, between game frames
         // from and to (always without them). What the game's motion buttons take for a wave over them.
@@ -321,6 +366,16 @@ namespace eyetoy
                 blit16(rd32(self + 0x1c), cr, c.chromaW, c.chromaH);
                 blit16(rd32(self + 0x20), cb, c.chromaW, c.chromaH);
             }
+#ifdef _WIN32
+            else if (const cameramf::Frame *f = source() == Source::Video
+                                                    ? cameramf::fileFrameAt(static_cast<int64_t>((gameFrames() - g_streamStart) * 10000000ull / 60))
+                                                    : nullptr)
+                blitFrame(self, *f);
+#endif
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+            else if (source() == Source::Webcam && cameramf::webcamFrame(g_webcamFrame))
+                blitFrame(self, g_webcamFrame);
+#endif
             else
             {
                 fill16(rd32(self + 0x18), 128);
@@ -335,11 +390,21 @@ namespace eyetoy
                 rect16(rd32(self + 0x18), w.x - 20 + swing, w.y - 20, 40, 40, 235);
             }
             if (trace() && (frame <= 2 || frame % 600 == 0))
-                std::printf("[eyetoy:camera] frame %u (images %x %x %x)\n", frame, rd32(self + 0x18),
-                            rd32(self + 0x1c), rd32(self + 0x20));
+                std::printf("[eyetoy:camera] frame %u (images %x %x %x), game frame %llu, %llu since the stream started\n",
+                            frame, rd32(self + 0x18), rd32(self + 0x1c), rd32(self + 0x20),
+                            static_cast<unsigned long long>(gameFrames()),
+                            static_cast<unsigned long long>(gameFrames() - g_streamStart));
             ret(ctx, frame);
         }
     } // namespace
+
+    void allowWebcam(bool allowed) { g_webcamAllowed = allowed; }
+    void closeCamera()
+    {
+#ifdef _WIN32
+        cameramf::close();
+#endif
+    }
 
     void installCamera(Runtime &rt, bozo::port::Registry &r)
     {

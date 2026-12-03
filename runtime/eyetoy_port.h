@@ -23,6 +23,10 @@ namespace eyetoy
     void installAudio(bozo::libs::Libraries &libraries);
     // The camera at the game's video library (runtime/eyetoy_camera.cpp).
     void installCamera(Runtime &rt, bozo::port::Registry &registry);
+    // EYETOY_CAMERA=webcam is honoured only when allowed (a shown window; set before the game runs). closeCamera ends
+    // the webcam's thread and Media Foundation, at the run's end.
+    void allowWebcam(bool allowed);
+    void closeCamera();
     // The game's renderer, native (runtime/eyetoy_render.cpp).
     void installRender(Runtime &rt, bozo::port::Registry &registry);
     // The game frames drawn so far (DmaSync::KickDMA's).

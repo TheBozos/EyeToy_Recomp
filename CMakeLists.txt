@@ -114,6 +114,11 @@ target_compile_definitions(eyetoy-headless PRIVATE EYETOY_DEFAULT_ELF="${eyetoy_
 if(MINGW)
   target_link_options(eyetoy-headless PRIVATE -static)
 endif()
+# The camera's video files (and, in the window build, the webcam): Windows' Media Foundation.
+if(WIN32)
+  set(eyetoy_camera_libraries mfplat mfreadwrite mf mfuuid ole32)
+  target_link_libraries(eyetoy-headless PRIVATE ${eyetoy_camera_libraries})
+endif()
 
 # The window build: the game's picture in an SDL3 window (no sound yet); --hidden renders offscreen for captures.
 if(EYETOY_WINDOW)
@@ -121,5 +126,8 @@ if(EYETOY_WINDOW)
   target_link_libraries(eyetoy PRIVATE eyetoy_game bozo_host bozo_app)
   target_include_directories(eyetoy PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_audio_gen})
   add_dependencies(eyetoy eyetoy_native_audio)
+  if(WIN32)
+    target_link_libraries(eyetoy PRIVATE ${eyetoy_camera_libraries})
+  endif()
   target_compile_definitions(eyetoy PRIVATE EYETOY_WITH_WINDOW EYETOY_DEFAULT_ELF="${eyetoy_image}" EYETOY_DEFAULT_ISO="${EYETOY_ISO}")
 endif()

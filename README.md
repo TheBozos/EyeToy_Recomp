@@ -76,8 +76,8 @@ pattern): no real camera is ever opened.
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
-| The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE.y4m`, any recording converted by FFmpeg) drives the menus and the games | ✅ |
-| The camera: a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
+| The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE`: a `.y4m`, or any video Windows plays) drives the menus and the games | ✅ |
+| The camera: a PC webcam or the EyeToy itself with a Windows driver (`EYETOY_CAMERA=webcam`, window build only, opened when the game starts the camera): written, not tried with a camera yet | 🔧 |
 | Mini-games playable | ⏳ |
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
 | Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |

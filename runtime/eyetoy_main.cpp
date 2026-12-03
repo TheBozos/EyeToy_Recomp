@@ -129,6 +129,8 @@ int main(int argc, char **argv)
     const bool playing = false;
 #endif
     options.realTime = playing;
+    // The PC's webcam (EYETOY_CAMERA=webcam) only in a shown window: a hidden or headless run never opens a camera.
+    eyetoy::allowWebcam(playing);
 #ifdef EYETOY_WITH_WINDOW
     // The memory cards of a played game live in the user folder, so the profiles and the progress outlive the session.
     // Scripted and hidden runs keep fresh cards in memory unless given --card-dir, so a test never touches the player's
@@ -246,12 +248,13 @@ int main(int argc, char **argv)
     game.run = run;
     game.stop = [&] { host.requestStop(); };
     game.framesEnded = [&] { return host.framesEnded(); };
-    if (const int r = bozo::app::runWindow(windowOptions, game, &devices); r != 0)
-        return r;
+    const int result = bozo::app::runWindow(windowOptions, game, &devices);
 #else
-    if (const int r = run(); r != 0)
-        return r;
+    const int result = run();
 #endif
+    eyetoy::closeCamera(); // the webcam's thread, when one was opened
+    if (result != 0)
+        return result;
     if (!dumpRam.empty())
         if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
         {

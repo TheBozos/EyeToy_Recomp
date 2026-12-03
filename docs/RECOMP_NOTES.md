@@ -461,6 +461,28 @@ plays it as it is.
 Checked with `testsrc2` (320 x 240, 30 frames/s, 20 s): the hub shows it behind the menus, and in Wishi Washi its
 moving shapes alone (no pad, no test hand) wipe the windows: 84 % of one, a score of 2,832 after a minute.
 
+### Video files and the webcam, through Media Foundation (2026-12-03)
+
+`runtime/eyetoy_camera_mf.cpp` reads pictures with Windows' Media Foundation: a source reader that hands out RGB32
+frames (its video processing converts), turned into Y, Cb and Cr (BT.601, video range, as the Y4M clips are) and
+scaled and mirrored into the game's images as the clips are.
+
+- `EYETOY_CAMERA=clip:FILE` with a file that is not `.y4m` (MP4, AVI, WMV: anything Windows plays) is read on demand
+  in the game's time. Each `acquire` reads on to the first frame at or after the time since the stream started. The
+  file loops: its length is learnt at its first end. Times count from the file's first frame (an H.264 MP4's first
+  frame was stamped 0.133 s, its decoder's delay). When the time goes back by more than 0.2 s (the loop, or the game
+  starting the camera again, which it does five times on the way to the hub), the file is read from its start.
+- `EYETOY_CAMERA=webcam[:N]` opens Windows' video capture device N (0 the first) when the game first starts the camera,
+  and a thread keeps its newest picture; `acquire` takes it. The webcam code is only in the window build, and the window
+  honours it only when shown: `--hidden` runs and `eyetoy-headless` print "no webcam in a headless or hidden run" and
+  use the synthetic picture. The original EyeToy works as a Windows webcam with a driver, so it can be the camera here.
+  **Not tested yet**: no camera was opened by the port's tests (one is to be plugged in and tried by hand).
+
+Checked on MP4s made from FFmpeg's `testsrc2` (no camera): in the hub the test pattern's clock reads 14.775 s at game
+frame 2,100 (887 frames after the stream started: 14.78 s), as the Y4M clip does. A 5 s MP4 shows 4.800 s there (looped
+twice). In Wishi Washi the pattern alone wipes 73 % of a window, a score of 2,932. With the default camera the hub
+walk's pictures are byte-identical to the previous build's.
+
 ## Movies, native (2026-12-02)
 
 The movies are disc files (`MOVIES\HOWNTSC1.PSS`, `SPNTSC1.PSS`, `HOWNTSC2.PSS`, `SPNTSC2.PSS`); the game names them by
