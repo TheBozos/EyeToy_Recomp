@@ -119,6 +119,49 @@ namespace eyetoy
             e.cpu.gpr[2] = found ? 0u : 0xffffffffu;
             e.cpu.pc = e.cpu.gpr[31];
         });
+        // SOUND_StoreHOST0FileName(id, name) 0x58674, MSTR61D's: the name of a file registered by SOUND_SetFileInfo
+        // (0x58830; the table of 0xa4-byte entries at *(0x6b5a4), *(0x628bc) of them: +0 the id, +0x14 the first
+        // sector, +0x18 1 when read by sector, +0x1c the name). The streamed music (Sound::Stream::Allocate 0x142d90)
+        // is registered with no sector, to be read through ioman by its name, "wadlink0:..\data\hub\sounds/Hub_Music.MIB":
+        // WADLINK.IRX's device on the console. As in SOUND_GetFileInfo above, a wadlink0: name is DATA.WAD's sectors on
+        // the disc: the entry is set to read them by sector. Otherwise the routine's own work: the name is kept.
+        sound->bindNative(0x58674, [](bozo::native::irx::Env &e) {
+            const uint32_t id = e.cpu.gpr[4], table = e.r32(0x6b5a4u), count = e.r32(0x628bcu);
+            std::string name;
+            for (uint32_t a = e.cpu.gpr[5]; name.size() < 256; ++a)
+            {
+                const char c = static_cast<char>(e.r8(a));
+                if (!c)
+                    break;
+                name += c;
+            }
+            uint32_t entry = 0;
+            for (uint32_t i = 0; i < count && !entry; ++i)
+                if (e.r32(table + i * 0xa4u) == id)
+                    entry = table + i * 0xa4u;
+            if (!entry)
+                std::fprintf(stderr, "[eyetoy:sound] SOUND_StoreHOST0FileName: no file id %x (%s)\n", id, name.c_str());
+            else if (e.r8(entry + 0x1c) != 0 || name.size() >= 0x80)
+                std::fprintf(stderr, "[eyetoy:sound] SOUND_StoreHOST0FileName: id %x refused (%s)\n", id, name.c_str());
+            else
+            {
+                for (uint32_t k = 0; k <= name.size(); ++k)
+                    e.w8(entry + 0x1c + k, k < name.size() ? static_cast<uint8_t>(name[k]) : 0);
+                auto lower = name;
+                for (char &c : lower)
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                uint32_t lbn = 0, bytes = 0;
+                if (lower.rfind("wadlink0:", 0) == 0 && locateWadFile(*g_libraries, name, lbn, bytes))
+                {
+                    e.w32(entry + 0x14, lbn);
+                    e.w32(entry + 0x18, 1);
+                    e.w32(0x62930u, 1); // as SOUND_SetFileInfo does for a file read by sector
+                }
+                if (std::getenv("EYETOY_TRACE_SOUND_FILES"))
+                    std::printf("[eyetoy:sound] stream file %x %s: sector %u, %u bytes\n", id, name.c_str(), lbn, bytes);
+            }
+            e.cpu.pc = e.cpu.gpr[31];
+        });
         libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(cycle); };
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)
         { sound->writeBuffer(address, bytes, count); };

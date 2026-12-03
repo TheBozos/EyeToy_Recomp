@@ -58,7 +58,7 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Whole program recompiled by bozo-recomp: 7,767 functions, no untranslated instruction (the executable keeps its symbols) | ✅ |
 | Headless runner (`eyetoy-headless`) linked against BozoEngine 0.7.5 | ✅ |
 | The game's files read natively from `DATA.WAD` on your disc (WADLINK's protocol answered) | ✅ |
-| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc: effects and Beat Freak's music play | ✅ |
+| Sound driver (Sony's LIBSD, SDRDRV, MultiStream `MSTR61D`) compiled to C++ from the disc: sound effects play | ✅ |
 | Boots to the main menu (the hub) and into a mini-game, headless, with a simulated camera | ✅ |
 | All twelve mini-games reached and drawn: Beat Freak, Kung Foo, Wishi Washi, Soccer Craze, Boxing Chump, UFO Juggler, Slap Stream, Plate Spinner, Disco Stars, Ghost Catcher, Mirror Time, Rocket Rumble (scripted walks in `tools/pads`; played with the pad and a simulated camera, not by hand) | ✅ |
 | The frame's display lists (VIF1 and GIF chains) read natively | ✅ |
@@ -67,7 +67,7 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Drawing: render-to-texture (Beat Freak's fade-in shockwave over the previous frame), reproducible hidden-window captures | ✅ |
 | Drawing: skinned models (Beat Freak's dancers: VU1's skinning answered natively) | ✅ |
 | Drawing: particles (VU1's sprite and burst programs answered natively) | ✅ |
-| Sound: streamed music (`.MIB`) in every game (the hub's music is opened but never found by the sound driver) | 🔧 |
+| Sound: streamed music and dialogue (`.MIB`), read from `DATA.WAD` by sector (checked in the hub, Beat Freak and Disco Stars) | ✅ |
 | Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart | ✅ |

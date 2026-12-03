@@ -394,11 +394,21 @@ answer did not find it, and MSTR61D later read its stream with a size of -1: the
 0xFFFFFFFF bytes (sysclib 12, from 0x4f17c). Repeated separators are now collapsed in `runtime/eyetoy_wad.cpp`, and the
 game plays through to its game over.
 
-**Open: streamed music.** MSTR61D keeps its stream files in a table of 0xa4-byte entries (at `*(0x7b5a4)`, count
-`0x628bc`: the id, the name at +0x1c, open at +0x9e, the fd at +0xa0). `SOUND_PlayStream` finds a file by id
-(0x4d6c4). In the hub and Disco Stars the table was empty when the game asked for ids 2 and 3, though the hub opens
-`Hub_Music.MIH`/`.MIB` through WADLINK. The only registration seen is the banks' (0x58b2c: `SOUND_GetFileInfo`, then
-0x58830). How the EE registers its music is to be found.
+**Streamed music and dialogue: `wadlink0:` names in MSTR61D's file table.** MSTR61D keeps its stream files in a
+table of 0xa4-byte entries (at `*(0x6b5a4)`, `*(0x628bc)` of them, free ones with id 0xffffffff; set up by 0x58d08):
++0 the id, +4 the size, +0x14 the first sector, +0x18 1 when read by sector, +0x1c a name. `SOUND_PlayStream` finds a
+file by id (0x4d6c4). The banks are registered by name (0x58b2c: `SOUND_GetFileInfo`, answered natively above, then
+0x58830). The music and the dialogue are registered differently. `Sound::Stream::Open` 0x142850 reads the `.MIH` and
+takes the `.MIB`'s size through WADLINK. `Sound::Stream::Allocate` 0x142d90 sends `SOUND_SetFileInfo(id, 0, size, 0,
+0)` (no sector: read through ioman) and `SOUND_StoreHOST0FileName(id, "wadlink0:..\data\hub\sounds/Hub_Music.MIB")`.
+MSTR61D then opens that name through ioman: WADLINK.IRX's device on the console, unknown to the engine's ioman, so
+nothing streamed. Disco Stars, whose dialogue names did not even resolve in WADLINK's answer (above), read its stream
+with a size of -1. MSTR61D's `StoreHOST0FileName` (0x58674) is now answered natively in `runtime/eyetoy_audio.cpp`.
+It keeps the name, as the routine does, and a `wadlink0:` name found in DATA.WAD also sets the entry's first sector
+and the by-sector flag (and 0x62930, as registration does for such files), so the stream is read from the disc by
+sector, like the banks. Recorded headless (`--wav`), the hub now plays its music between the effects (before: silence),
+and Disco Stars (intro, "Boogie Pants", the spoken lines) and Beat Freak (intro, "Bangin'", dialogue) stream theirs.
+(An earlier reading of this table at 0x7b5a4 was wrong: the pointer is at 0x70000 - 0x4a5c.)
 
 Mirror Time's flips show black around the camera picture as it narrows; whether the console shows black there is not
 checked.
