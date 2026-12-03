@@ -686,4 +686,13 @@ level, 65 dB and up).
 
 In the game (the clip camera): the 10-second message records with its preview, plays back ("view this new message?"
 Yes), and "view this message again?" No (TRIANGLE on the pad; CIRCLE does nothing there) asks to save 1,617 KB and
-saves: MCS_CREATE_DIR, then three files written, "Save complete." Every packet decoded whole.
+saves, "Save complete.": `BASCUS-97319M0000001/` with the message (a 64-byte header, the packets, 20 bytes of
+trailer: 1.6 MB), `message.ico` and `icon.sys`. Every packet decoded whole. The writing takes about 900 frames after
+the answer: a run cut at frame 10,400 had only the message file, the icon and `icon.sys` come last.
+
+Loaded back after a restart (the same `--card-dir`): the boot finds the message (`sceMcGetDir "/BASCUS-97319M*"`, its
+header read) and the title screen shows a "Message Received" button top left; TRIANGLE opens the load menu
+(`LoadMenuScreen`: "Message 001"), CROSS loads it (1.5 MB read, "Load complete.") and "view this new message?" Yes
+plays it to "The End". `tools/pads/video_message_save.txt` (fresh cards: record ten seconds and save) and
+`tools/pads/video_message_load.txt` (cards holding a message) are the two walks; `EYETOY_TRACE_MC=1` logs the game's
+card calls (open, read, write, close, chdir, getdir, delete, rename, setfileinfo) with their paths and results.

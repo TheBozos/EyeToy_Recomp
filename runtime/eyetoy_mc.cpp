@@ -5,9 +5,14 @@
 // makes the directory; the next one finds it). The rest is the engine's answer as it is (runtime/libs/mc.cpp): the
 // path resolved against the port's current directory, the parent required, the result handed over by sceMcSync.
 #include "eyetoy_port.h"
+#include "bozo/libs/guest.h"
 #include "bozo/libs/libraries.h"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace eyetoy
@@ -93,10 +98,55 @@ namespace eyetoy
             mc.function = kFnMkdir;
             mc.result = r;
         }
+
+        // EYETOY_TRACE_MC=1: the card calls the game makes, logged with their arguments and results (the engine's
+        // answers, called as they are). Its address, its name, which argument is a path (-1: none).
+        struct Traced
+        {
+            uint32_t address;
+            const char *name;
+            int path;
+        };
+        constexpr Traced kTraced[] = {
+            {0x11bc88, "sceMcOpen", 2},   {0x11bde8, "sceMcClose", -1}, {0x11c120, "sceMcWrite", -1},
+            {0x11c008, "sceMcRead", -1},  {0x11c800, "sceMcChdir", 2},  {0x11cbe0, "sceMcSetFileInfo", 2},
+            {0x11ca10, "sceMcDelete", 2}, {0x11c630, "sceMcGetDir", 2}, {0x11cda8, "sceMcRename", 2},
+        };
+        bozo::libs::Handler g_traced[std::size(kTraced)] = {};
+
+        template <size_t I> void traced(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t a[4] = {ctx->r[4].uw[0], ctx->r[5].uw[0], ctx->r[6].uw[0], ctx->r[7].uw[0]};
+            const std::string path = kTraced[I].path >= 0 ? guestString(rdram, a[kTraced[I].path]) : std::string();
+            const uint32_t ra = ctx->r[31].uw[0];
+            ctx->pc = ra;
+            bozo::libs::Libraries *l = libraries();
+            if (!l || !g_traced[I] || !rt)
+                return;
+            bozo::libs::Guest g(*rt, ctx);
+            g_traced[I](*l, g);
+            std::printf("[eyetoy:mc] %s(%x, %x, %x, %x)%s%s%s -> %d, result %d (ra %x)\n", kTraced[I].name, a[0], a[1],
+                        a[2], a[3], path.empty() ? "" : " \"", path.c_str(), path.empty() ? "" : "\"",
+                        ctx->r[2].sw[0], l->mc.result, ra);
+        }
+
+        template <size_t... I> void registerTraced(bozo::port::Registry &r, std::index_sequence<I...>)
+        {
+            (r.registerFunction(kTraced[I].address, traced<I>), ...);
+        }
     } // namespace
 
     void installMemoryCards(bozo::port::Registry &r)
     {
         r.registerFunction(0x11bdb0, mcMkdir); // sceMcMkdir
+        if (!std::getenv("EYETOY_TRACE_MC"))
+            return;
+        std::vector<bozo::libs::Function> engine;
+        bozo::libs::addMc(engine);
+        for (size_t i = 0; i < std::size(kTraced); ++i)
+            for (const auto &f : engine)
+                if (std::strcmp(f.name, kTraced[i].name) == 0)
+                    g_traced[i] = f.handler;
+        registerTraced(r, std::make_index_sequence<std::size(kTraced)>{});
     }
 } // namespace eyetoy

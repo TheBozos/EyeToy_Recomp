@@ -78,8 +78,8 @@ pattern): no real camera is ever opened.
 | Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart, and a save over the progress file succeeds | ✅ |
-| Video messages: recorded from the camera (its compressed "ipum" frames encoded natively), played back (decoded natively, no IPU) and saved to the memory card | ✅ |
-| **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
+| Video messages: recorded from the camera (its compressed "ipum" frames encoded natively), played back (decoded natively, no IPU), saved to the memory card and loaded back after a restart ("Message Received") | ✅ |
+| **The camera**: a simulated camera (a plain grey picture: enough for the menus' "camera attached" checks) | ✅ |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
 | The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE`: a `.y4m`, or any video Windows plays) drives the menus and the games | ✅ |
 | The camera: a PC webcam or the EyeToy itself with a Windows driver (`EYETOY_CAMERA=webcam`, window build only, opened when the game starts the camera): written, not tried with a camera yet | 🔧 |
