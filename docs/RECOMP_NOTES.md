@@ -634,3 +634,19 @@ camera's picture, the port unchanged:
 
 Holding a hand over the lens leaves an effect: a clip that turns black after 20 seconds (`Vision::IsCovered`) takes
 the Underwater effect back to the hub. The trace (`[eyetoy:world]`) now names the effect worlds.
+
+### The main menu's other entries, and saving over a progress file (2026-12-03)
+
+Every main menu entry was walked with the clip camera (`tools/pads/hub_walk.txt` to the carousel, RIGHT presses, then
+CROSS): Multiplayer Game (the battle types, profiles, characters), Video Messaging (VideoMsgWorld: backgrounds and
+lengths), Edit Profile ("No profiles were found" on a fresh card), Save/Load Progress File, the Animated Manual (the
+hub's movie), the extras. All draw and answer.
+
+Saving failed: "Save failed. Do you wish to retry?" after "Do you want to overwrite the progress file?". The boot
+makes the progress file's directory on a fresh card; a later save makes it again, and BozoEngine 0.7.5's `sceMcMkdir`
+answers -8 for an entry that exists. libmc answers -4, and the game counts on it: `HubMemoryCardScreen::Update`'s
+MCS_CREATE_DIR step goes on to MCS_CREATE_FILE for 0 or -4 and fails on anything else. The same held for a played game
+with its cards on disk: every save after the first failed. `runtime/eyetoy_mc.cpp` answers `sceMcMkdir` (0x11bdb0, a
+stub already, so no regeneration) as the engine does except for that result, from the engine's public card state
+(`Libraries::mc`). The save now writes its three files and returns to the menu. An engine fix belongs to BozoEngine's
+maintainers: `runtime/libs/mc.cpp`'s mkdir, -8 for an existing entry where libmc gives -4.

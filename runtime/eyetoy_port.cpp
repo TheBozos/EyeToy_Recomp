@@ -25,5 +25,6 @@ namespace eyetoy
         installTrace(registry);
         installMovie(rt, registry);
         installThreads(registry);
+        installMemoryCards(registry);
     }
 } // namespace eyetoy

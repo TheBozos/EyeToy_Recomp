@@ -42,6 +42,7 @@ namespace eyetoy
     // The loading thread's idle loop: RotateThreadReadyQueue answered, the clock taken to the next event while the
     // thread only polls (runtime/eyetoy_threads.cpp). EYETOY_TRACE_IDLE=1: its count every 300 frames.
     void installThreads(bozo::port::Registry &registry);
+    void installMemoryCards(bozo::port::Registry &registry); // runtime/eyetoy_mc.cpp: sceMcMkdir
     void traceIdle(uint64_t frame);
     // EYETOY_TRACE_RPC=1: RPC calls by service and command, every 250 frames.
     void traceRpc(uint64_t frame);
