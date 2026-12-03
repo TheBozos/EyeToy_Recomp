@@ -574,5 +574,30 @@ answered, and its music plays on.
   12 s in, at a steady level, to the end of the recording.
 - Rocket Rumble with the moving test camera: the hand (`EYETOY_CAMERA_WAVE`) at five places (the launchers at the
   bottom corners, the sky) never met a rocket in flight, so the score stayed 0: the rockets cross at random and the
-  hand is a fixed 40 x 40 square. The flying rockets and the fireworks bursting at the top draw. A hit is left to a
-  test by hand.
+  hand is a fixed 40 x 40 square. The flying rockets and the fireworks bursting at the top draw. A hit came with the
+  moving test pattern (below).
+
+### Every mini-game played by a moving picture (2026-12-03)
+
+The eleven mini-game walks (`tools/pads/*_walk.txt`) run to frame 6,000 with an MP4 of FFmpeg's `testsrc2` as the
+camera (`EYETOY_CAMERA=clip:testsrc.mp4`), its moving band, squares and noise the only motion. Scores at frame 6,000:
+
+| Game | At frame 6,000 |
+|---|---|
+| Boxing Chump | 16,000, round 2 |
+| Disco Stars | 2,356 |
+| Ghost Catcher | played to its end: "You'll get them next time!" |
+| Kung Foo | the score screen: 8 enemies, 1,300 |
+| Mirror Time | 0 (below) |
+| Plate Spinner | 4,744 |
+| Rocket Rumble | 1,100: rockets hit |
+| Slap Stream | the score screen: 4 enemies and skill, 2,100 |
+| Soccer Craze | 1,361 |
+| UFO Juggler | played to its end (the ship lost) |
+| Wishi Washi | 11,984 |
+
+Mirror Time stayed at 0 to frame 10,000: it shows the camera's picture turned over (its twist), and the pattern's
+motion seldom meets its bubbles. With the test hand (`EYETOY_CAMERA_WAVE=286,27,6800-7400`: the top right of the
+camera's picture, the bottom right of its screen) its motion button at (261, 7) counts 651 pixels each frame and the
+score reaches 1,000. Every mini-game answers the camera; none was played by hand.
+
