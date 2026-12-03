@@ -2,7 +2,7 @@
 
 All notable changes for players. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-03
 
 The first release: EyeToy: Play (USA, SCUS-97319) as a native Windows game, built on your PC from your own disc by the
 launcher.
