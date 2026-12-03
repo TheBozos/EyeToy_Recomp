@@ -1,9 +1,15 @@
-// The camera's pictures from Windows' Media Foundation: a video file, or the webcam in the window build
-// (runtime/eyetoy_camera_mf.cpp).
+// The camera's pictures from the host: on Windows, Media Foundation (a video file, or the webcam in the window build:
+// runtime/eyetoy_camera_mf.cpp); on Linux, Video4Linux2 (the webcam or the EyeToy, in the window build:
+// runtime/eyetoy_camera_v4l2.cpp).
 #pragma once
 #include <cstdint>
 #include <string>
 #include <vector>
+
+// The shown window build has a webcam source on this host.
+#if (defined(_WIN32) || defined(__linux__)) && defined(EYETOY_WITH_WINDOW)
+#define EYETOY_HOST_WEBCAM 1
+#endif
 
 namespace eyetoy::cameramf
 {
@@ -20,12 +26,14 @@ namespace eyetoy::cameramf
     bool openFile(const std::string &path);
     const Frame *fileFrameAt(int64_t time100ns);
     void fileRestart();
-#ifdef EYETOY_WITH_WINDOW
-    // The webcam (its index among Windows' video capture devices), read by a thread; its newest picture into `out`
-    // when there is a new one. False while there is none yet.
+#endif
+#ifdef EYETOY_HOST_WEBCAM
+    // The webcam (its index among the host's video capture devices; on Linux the EyeToy is first), read by a thread;
+    // its newest picture into `out` when there is a new one. False while there is none yet.
     bool openWebcam(int index);
     bool webcamFrame(Frame &out);
 #endif
+#if defined(_WIN32) || defined(EYETOY_HOST_WEBCAM)
     void close();
 #endif
 } // namespace eyetoy::cameramf

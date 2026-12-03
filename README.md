@@ -4,10 +4,10 @@
 
 # EyeToy_Recomp
 
-**A native PC port of *EyeToy: Play* (NTSC-U, `SCUS-97319`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
+**A native PC port of *EyeToy: Play* (NTSC-U, `SCUS-97319`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux builds and runs, its camera not tried yet.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
-![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20(early)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
 ![Status](https://img.shields.io/badge/status-early%20bring--up-e0a100)
@@ -91,7 +91,7 @@ pattern): no real camera is ever opened.
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
 | Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |
 | Player release | ⏳ |
-| Linux build | ⏳ |
+| Linux build: compiles and runs (Ubuntu under WSL); its pictures match Windows'. The EyeToy and webcams through Video4Linux2 (the kernel's gspca_ov519 for the EyeToy): written, not tried on a real Linux PC yet | 🔧 |
 
 ✅ works · 🔧 in progress · ⏳ not reached yet
 
@@ -107,6 +107,10 @@ scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ 
 scripts/build_runtime.sh                           # builds eyetoy-headless (pass -DEYETOY_ISO=<your iso>)
 scripts/run.sh --frames 3600                       # the headless runner (EYETOY_CAMERA=none|synthetic)
 ```
+
+On Linux the same steps build it (tried on Ubuntu under WSL so far), with GCC, CMake, Ninja, pkg-config, Python 3,
+`bsdtar` (libarchive-tools), SDL3's usual X11 / Wayland development packages, and FFmpeg's `libavcodec-dev` (the movies,
+and the EyeToy's pictures: the kernel's gspca_ov519 driver serves them as JPEG). The camera there is untested.
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.
 

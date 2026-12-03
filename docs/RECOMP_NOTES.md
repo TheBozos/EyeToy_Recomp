@@ -806,3 +806,28 @@ the screen "going up and down a lot".
 
 vertexKick now takes the Y offset in whole lines only (`& 0xFFF0`), so every frame is drawn in one place. In the hub's
 still frames, consecutive captures went from a 2 pixel shift each frame (720 lines) to identical pictures.
+
+The clip pass checked across the eleven game walks (clip camera, frames 3000 to 7200 every 300, against
+`runtime/eyetoy_vu1.cpp` from before it): nine games identical in all 15 frames. Wishi Washi differs in 11, its
+windows' frames now clipped. Disco Stars differs in one (frame 6600): before, one grey polygon wrapped over the whole
+screen; now the dancer and the stage are drawn. Its camera-close shot crosses the guard band the same way.
+
+## Linux (2026-12-03)
+
+The port built on Linux at the first try: Ubuntu under WSL (GCC 15, CMake 4.2, Ninja), `cmake -S . -B build/linux`
+and `cmake --build build/linux`, BozoEngine's SDL3 built for X11 and Wayland, FFmpeg found through pkg-config.
+`eyetoy-headless` walks to the hub with no unknown register access. The window build's offscreen captures (Mesa's
+llvmpipe) match the Windows build's (NVIDIA) at five hub frames: the largest difference is 24 levels on a few edge
+pixels; under 0.01% of pixels differ by more than 8.
+
+The camera on Linux: `runtime/eyetoy_camera_v4l2.cpp`, Video4Linux2, behind the same `openWebcam` / `webcamFrame` as
+Media Foundation's webcam on Windows (`EYETOY_HOST_WEBCAM` in `eyetoy_camera_mf.h`). The capture devices are listed
+with the EyeToy first (the kernel's gspca_ov519 driver: `driver` "ov519"), so a played game with one plugged in gets
+it, else the first webcam. YUYV is read directly; MJPEG and JPEG (all gspca_ov519 offers) through libavcodec's MJPEG
+decoder (gspca leaves out the Huffman tables; FFmpeg's defaults are the standard ones), full-range JPEG samples moved
+to video range as Media Foundation gives them. No setup: V4L2 devices are open to the desktop's user, unlike the raw
+USB device a libusb reader would need (a udev rule). gspca leaves the sensor's mirror bit off (Sony's OV519.IRX sets
+it), so HFLIP is set off and the picture is mirrored in software as every webcam's is.
+
+Untried: WSL's kernel has neither gspca_ov519 nor v4l2loopback, so nothing has read a V4L2 device yet. It needs a
+real Linux PC with the EyeToy or a webcam (a hand test).

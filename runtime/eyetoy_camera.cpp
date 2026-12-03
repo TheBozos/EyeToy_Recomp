@@ -14,9 +14,9 @@
 // answered -1 as a driver with nothing attached fails), "synthetic" (the default: a generated picture, no device is
 // opened), "clip:FILE" (a recorded clip: YUV4MPEG2 read here, below; any other video Windows plays, through Media
 // Foundation: runtime/eyetoy_camera_mf.cpp), "webcam[:N]" (the PC's webcam, in the window build only, opened when the
-// game starts the camera), "eyetoy" (the EyeToy itself through WinUSB: runtime/eyetoy_ov519.cpp; the window build on
-// Windows). Unset in a played window (shown, no pad script): the EyeToy when one is plugged in, else the PC's first
-// webcam. A headless, hidden or scripted run never opens a real camera: the headless build has no webcam code.
+// game starts the camera; on Linux through Video4Linux2: runtime/eyetoy_camera_v4l2.cpp), "eyetoy" (the EyeToy itself:
+// on Windows through WinUSB, runtime/eyetoy_ov519.cpp; on Linux the first V4L2 device, the kernel's gspca_ov519).
+// Unset in a played window (shown, no pad script): the EyeToy when one is plugged in, else the PC's first webcam. A headless, hidden or scripted run never opens a real camera: the headless build has no webcam code.
 #include "eyetoy_camera_mf.h"
 #include "eyetoy_ov519.h"
 #include "eyetoy_winusb_setup.h"
@@ -145,6 +145,12 @@ namespace eyetoy
                     std::fprintf(stderr, "[eyetoy:camera] no EyeToy in a headless, hidden or scripted run: synthetic\n");
                     return Source::Synthetic;
                 }
+#elif defined(EYETOY_HOST_WEBCAM)
+                // Linux: the EyeToy is a V4L2 device (the kernel's gspca_ov519), first among the webcams.
+                if (!v && g_webcamAllowed)
+                    name = "webcam";
+                if (name == "eyetoy")
+                    name = "webcam:0";
 #endif
                 if (name == "none")
                     return Source::None;
@@ -166,7 +172,7 @@ namespace eyetoy
                 }
                 if (name == "webcam" || name.rfind("webcam:", 0) == 0)
                 {
-#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+#ifdef EYETOY_HOST_WEBCAM
                     if (g_webcamAllowed)
                     {
                         g_webcamIndex = name.size() > 7 ? std::atoi(name.c_str() + 7) : 0;
@@ -316,7 +322,7 @@ namespace eyetoy
             if (rd8(self + 0x24) >= 2)
                 wr8(self + 0x24, 3);
             g_streamStart = gameFrames();
-#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+#ifdef EYETOY_HOST_WEBCAM
             // The webcam opens when the game first starts the camera (and stays open for the session).
             static bool tried = false;
             if (source() == Source::Webcam && !tried)
@@ -325,6 +331,8 @@ namespace eyetoy
                 if (!cameramf::openWebcam(g_webcamIndex))
                     std::fprintf(stderr, "[eyetoy:camera] the webcam is not used: a grey picture\n");
             }
+#endif
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
             if (source() == Source::EyeToy)
                 startEyeToy(static_cast<int>(rd32(self + 0x10)), static_cast<int>(rd32(self + 0x14)));
 #endif
@@ -492,13 +500,15 @@ namespace eyetoy
                 blitFrame(self, *f);
             }
 #endif
-#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+#ifdef EYETOY_HOST_WEBCAM
             else if (source() == Source::Webcam && cameramf::webcamFrame(g_webcamFrame))
             {
                 const cameramf::Frame &f = g_webcamFrame;
                 g_planes = {f.y.data(), f.cb.data(), f.cr.data(), f.width, f.height, f.width, f.height};
                 blitFrame(self, f);
             }
+#endif
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
             else if (source() == Source::EyeToy && eyetoyFrame(frame))
             {
                 const ipum::Picture &p = g_eyetoy.picture;
@@ -727,7 +737,7 @@ namespace eyetoy
     void allowWebcam(bool allowed) { g_webcamAllowed = allowed; }
     void closeCamera()
     {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(EYETOY_HOST_WEBCAM)
         cameramf::close();
 #endif
     }
