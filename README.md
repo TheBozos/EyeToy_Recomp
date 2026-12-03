@@ -30,13 +30,13 @@ sound driver and file system, plays its intro movies (decoded natively, picture 
 and runs all twelve mini-games with their music. Its 2D (menus, text, icons, the camera's picture) and its 3D (the logo,
 the mascot, the mini-games' models, skinned characters, particles) are drawn natively from the game's own display
 lists, VU1's programs answered in C++. The window build plays at full speed with sound and the PC's keyboard or
-gamepad. The menus
-and games are made for the camera: so far they are tested with a moving test camera; the PC's webcam is next, and
-nothing has been played by hand yet.
+gamepad. The menus and games are made for the camera: so far they are tested with a moving test camera and a recorded
+clip; the PC's webcam is next, and nothing has been played by hand yet.
 
 ### Screenshots
 
-Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: no real camera is ever opened).
+Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture) or a generated clip (FFmpeg's test
+pattern): no real camera is ever opened.
 
 | | |
 |:---:|:---:|
@@ -52,8 +52,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Soccer Craze: the ball in play | Boxing Chump: round 1 |
 | ![Slap Stream: the clouds, drawn as sprites](docs/screenshots/slapstream_clouds.png) | ![Disco Stars: the dancer under the lights](docs/screenshots/discostars_dance.png) |
 | Slap Stream: the clouds are VU1 sprites | Disco Stars |
-| ![Rocket Rumble: the countdown in a firework burst](docs/screenshots/rocketrumble_countdown.png) | |
-| Rocket Rumble: a firework burst (VU1's random register) | |
+| ![Rocket Rumble: the countdown in a firework burst](docs/screenshots/rocketrumble_countdown.png) | ![The hub with a recorded clip as the camera: FFmpeg's test pattern](docs/screenshots/hub_clip.png) |
+| Rocket Rumble: a firework burst (VU1's random register) | A recorded clip as the camera (FFmpeg's test pattern, mirrored) |
 
 | Milestone | |
 |---|:---:|
@@ -76,7 +76,8 @@ Captured by `eyetoy --hidden` with the simulated camera (a plain grey picture: n
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
-| The camera: a recorded clip, then a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
+| The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE.y4m`, any recording converted by FFmpeg) drives the menus and the games | ✅ |
+| The camera: a PC webcam (opened only when the game asks, shown on screen) | ⏳ |
 | Mini-games playable | ⏳ |
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
 | Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |

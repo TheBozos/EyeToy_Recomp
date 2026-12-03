@@ -443,6 +443,24 @@ Activating a button spawns particles: `CParticlePacket::Update` 0x313790 runs VU
 (runtime/eyetoy_render.cpp, `vu0Particles`): with f the quadword at 144, for 16 particles out2 = A * f + B (48, 16 ->
 112), out1 = out2 * f + C + D (0, 64 -> 96), and out3 = E + F (80, 32 -> 128); then vf1-vf31 = quadwords 96-126.
 
+### A recorded clip as the camera (2026-12-03)
+
+`EYETOY_CAMERA=clip:FILE` plays a recording as the camera, so the game can be tested with real motion and no device.
+The file is YUV4MPEG2 (`.y4m`): uncompressed, 8-bit 4:2:0 or 4:4:4, any size and rate, which FFmpeg writes from any
+recording (`ffmpeg -i in.mp4 -vf scale=320:240 -pix_fmt yuv420p clip.y4m`). Only libavcodec and libavutil are
+linked (for the movies), so no container is parsed here. The clip plays in the game's time from the stream's start
+(`start` 0x15c7f0): its frame rate against the game's 60 frames a second, looping. Each `acquire` scales its Y, Cr and
+Cb planes into the attached images, nearest sample. The images are Y, Cr, Cb in that order: FFmpeg's test pattern
+(`testsrc2`) comes out in its own colours.
+
+The game asks the camera for no attribute (`setAttribute` is never called in the hub) and draws the picture as it gets
+it: the test pattern's clock reads the right way round. On the console the players see themselves as in a mirror, so
+the EyeToy's pictures come mirrored, unlike a recording's. The clip is mirrored left to right; `EYETOY_CAMERA_MIRROR=0`
+plays it as it is.
+
+Checked with `testsrc2` (320 x 240, 30 frames/s, 20 s): the hub shows it behind the menus, and in Wishi Washi its
+moving shapes alone (no pad, no test hand) wipe the windows: 84 % of one, a score of 2,832 after a minute.
+
 ## Movies, native (2026-12-02)
 
 The movies are disc files (`MOVIES\HOWNTSC1.PSS`, `SPNTSC1.PSS`, `HOWNTSC2.PSS`, `SPNTSC2.PSS`); the game names them by
