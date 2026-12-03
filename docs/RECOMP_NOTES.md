@@ -410,8 +410,8 @@ sector, like the banks. Recorded headless (`--wav`), the hub now plays its music
 and Disco Stars (intro, "Boogie Pants", the spoken lines) and Beat Freak (intro, "Bangin'", dialogue) stream theirs.
 (An earlier reading of this table at 0x7b5a4 was wrong: the pointer is at 0x70000 - 0x4a5c.)
 
-Mirror Time's flips show black around the camera picture as it narrows; whether the console shows black there is not
-checked.
+Mirror Time's flips show black around the camera picture as it turns: the game's own. Each frame starts with an
+untextured black sprite over the whole field (0,0 to 640,224, RGBA 0), and the picture is drawn on it, turning.
 
 ## The window build: sound and controls (2026-12-02)
 
