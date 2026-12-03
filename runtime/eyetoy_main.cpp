@@ -1,7 +1,7 @@
 // EyeToy: Play on BozoEngine: the headless runner (eyetoy-headless) and the window build (eyetoy).
 // It prints what is not native yet: the end reason, unknown device accesses by site, library calls by name
 // (EYETOY_CALL_STATS=1). Each stop is the next thing to name or answer. No camera is opened by this runner, ever (the
-// camera sources: runtime/eyetoy_camera.cpp). The window build plays no sound yet.
+// camera sources: runtime/eyetoy_camera.cpp).
 //
 // eyetoy --hidden: no window is shown; the game renders offscreen and EYETOY_CAPTURE_FRAMES=<n>[,<first>:<last>:<step>]
 // writes the picture at those game frames as frame_<n>.png into EYETOY_CAPTURE_DIR (play tests, README screenshots).

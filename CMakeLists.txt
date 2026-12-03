@@ -27,6 +27,15 @@ option(EYETOY_WINDOW "Build the SDL3 native game window (eyetoy) next to eyetoy-
 set(BOZO_APP ${EYETOY_WINDOW} CACHE BOOL "" FORCE)
 set(BOZO_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(BOZO_REQUIRE_FFMPEG OFF CACHE BOOL "The movies need native decoding (not wired up yet)")
+# The release's build (tools/eyetoy_build.py, with the build kit): the kit's minimal static FFmpeg (MPEG-2 video only)
+# handed to BozoEngine as BOZO_FFMPEG_ROOT, and the game linked static with no console window. Without it (a developer's
+# build): the system's FFmpeg through pkg-config.
+set(EYETOY_FFMPEG_ROOT "" CACHE PATH "Minimal static FFmpeg folder (include/, lib/): the build kit's ffmpeg/")
+if(EYETOY_FFMPEG_ROOT AND EXISTS "${EYETOY_FFMPEG_ROOT}/lib/libavcodec.a")
+  set(BOZO_FFMPEG_ROOT "${EYETOY_FFMPEG_ROOT}" CACHE PATH "FFmpeg folder (include/, lib/) for libmpeg's decoder" FORCE)
+  message(STATUS "EyeToy: the movies' FFmpeg from ${EYETOY_FFMPEG_ROOT} (static, MPEG-2 only)")
+endif()
+option(EYETOY_GUI_SUBSYSTEM "eyetoy.exe without a console window, linked static (the release's build: tools/eyetoy_build.py)" OFF)
 add_subdirectory("${BOZO_ENGINE_DIR}" BozoEngine)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -144,4 +153,24 @@ if(EYETOY_WINDOW)
     endif()
   endif()
   target_compile_definitions(eyetoy PRIVATE EYETOY_WITH_WINDOW EYETOY_DEFAULT_ELF="${eyetoy_image}" EYETOY_DEFAULT_ISO="${EYETOY_ISO}")
+  if(WIN32)
+    # The window's icon (The Bozos' logo, EyeToy's variant; no game art), the UTF-8 manifest and the version information.
+    enable_language(RC)
+    set_source_files_properties(runtime/app/eyetoy.rc PROPERTIES OBJECT_DEPENDS
+      "${CMAKE_SOURCE_DIR}/runtime/app/eyetoy.ico;${CMAKE_SOURCE_DIR}/runtime/app/eyetoy.manifest")
+    target_sources(eyetoy PRIVATE runtime/app/eyetoy.rc)
+  endif()
+  if(EYETOY_GUI_SUBSYSTEM)
+    # The launcher starts it: no console window; one file with the kit's static libraries.
+    set_target_properties(eyetoy PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MINGW)
+      target_link_options(eyetoy PRIVATE -static)
+    endif()
+  endif()
+  if(MINGW)
+    get_filename_component(eyetoy_toolchain_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    add_custom_command(TARGET eyetoy POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:eyetoy> -DSEARCH=${eyetoy_toolchain_bin}
+              -P ${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake)
+  endif()
 endif()
