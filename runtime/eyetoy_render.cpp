@@ -42,6 +42,23 @@ namespace eyetoy
             return g_ram + (a & 0x1FFFFF0u);
         }
 
+        // A piece's quadwords appended to `out`: a run at once while it stays in one memory (RAM, or the 16 KB
+        // scratchpad, which wraps), else a quadword at a time.
+        void appendPiece(std::vector<uint8_t> &out, uint32_t address, uint32_t quadwords)
+        {
+            const bool spr = (address & 0x80000000u) || (address & 0xF0000000u) == 0x70000000u;
+            const uint32_t first = spr ? (address & 0x3FF0u) : (address & 0x1FFFFF0u);
+            const uint64_t limit = spr ? 0x4000u : 0x2000000u;
+            if (first + uint64_t(quadwords) * 16 <= limit)
+            {
+                const uint8_t *p = at(address);
+                out.insert(out.end(), p, p + size_t(quadwords) * 16);
+                return;
+            }
+            for (uint32_t q = 0; q < quadwords; ++q)
+                out.insert(out.end(), at(address + q * 16), at(address + q * 16) + 16);
+        }
+
         constexpr uint64_t kCarryOn = 0x6e4f207972726143ull; // "Carry On"
         constexpr uint64_t kFinished = 0x64656873696e6946ull; // "Finished"
 
@@ -179,7 +196,7 @@ namespace eyetoy
         void drawFrame(const Chain &gifChain, const Chain &vifChain)
         {
             eyetoy::gs::beginFrame();
-            std::vector<uint8_t> buffer;
+            static std::vector<uint8_t> buffer; // kept between frames (its capacity: no allocation a step)
             const size_t steps = std::max(gifChain.steps.size(), vifChain.steps.size());
             for (size_t s = 0; s < steps; ++s)
             {
@@ -187,8 +204,7 @@ namespace eyetoy
                 {
                     buffer.clear();
                     for (const Piece &p : gifChain.steps[s])
-                        for (uint32_t q = 0; q < p.quadwords; ++q)
-                            buffer.insert(buffer.end(), at(p.address + q * 16), at(p.address + q * 16) + 16);
+                        appendPiece(buffer, p.address, p.quadwords);
                     eyetoy::gs::packets(buffer.data(), buffer.size());
                 }
                 if (s < vifChain.steps.size())
@@ -200,8 +216,7 @@ namespace eyetoy
                         uint8_t tag[16] = {};
                         std::memcpy(tag + 8, &p.tagHigh, 8);
                         buffer.insert(buffer.end(), tag, tag + 16);
-                        for (uint32_t q = 0; q < p.quadwords; ++q)
-                            buffer.insert(buffer.end(), at(p.address + q * 16), at(p.address + q * 16) + 16);
+                        appendPiece(buffer, p.address, p.quadwords);
                     }
                     eyetoy::vu1::stream(buffer.data(), buffer.size());
                 }

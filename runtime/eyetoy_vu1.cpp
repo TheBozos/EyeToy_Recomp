@@ -84,6 +84,20 @@ namespace eyetoy::vu1
                 return v;
             };
             const uint32_t elemBits = vl == 3 ? 16 : 32u >> vl;
+            // The usual case, the vertices: 32-bit V4 or V3, unmasked, no ROW added, written as read (WL = CL). The same
+            // words as the loop below writes, without its per-element work.
+            if (!masked && f.mode == 0 && wl == cl && vl == 0 && (vn == 3 || vn == 2))
+            {
+                const uint32_t stride = vn == 3 ? 16 : 12;
+                for (uint32_t i = 0; i < num; ++i)
+                {
+                    uint32_t *mem = word(addr + i);
+                    std::memcpy(mem, data + size_t(i) * stride, stride);
+                    if (vn == 2)
+                        mem[3] = mem[2];
+                }
+                return;
+            }
             for (uint32_t i = 0; i < num; ++i)
             {
                 const uint32_t cycle = i % wl;
@@ -140,10 +154,157 @@ namespace eyetoy::vu1
         inline float clampF(float v) { return std::isfinite(v) ? v : (v > 0 ? 3.4028235e38f : -3.4028235e38f); }
         inline int32_t ftoi(float v, int shift)
         {
-            const double d = std::ldexp(static_cast<double>(v), shift);
+            // v * 2^shift: exact in a double, as ldexp (which is a library call: 5% of the hub's time).
+            const double d = static_cast<double>(v) * static_cast<double>(1ull << shift);
             if (d >= 2147483647.0) return 2147483647;
             if (d <= -2147483648.0) return -2147483647 - 1;
             return static_cast<int32_t>(d); // truncation toward zero, as FTOI
+        }
+
+        // A lit mesh vertex as the microcode makes it, into `out` (64 bytes: STQ, RGBAQ, the normal's quadword, XYZ2):
+        // l = max(N * normal, 0), p = M * (position, 1), q = 1 / p.w, colour = min((lights * l + ambient) * colour, 255)
+        // truncated, ST = st * q, XYZ = p * q in 12.4, XYZ's .w the position's own word (its ADC bit: the passes' flags).
+        // Returns p.w.
+        float litVertex(const float *st, const float *colour, const float *normal, const float *pos, uint8_t *out)
+        {
+            const float *M = vec(800), *N = vec(804), *L = vec(808), *ambient = vec(812);
+            float l[4], p[4], c[4];
+            for (int e = 0; e < 4; ++e)
+            {
+                l[e] = std::max(clampF(N[e] * normal[0] + N[4 + e] * normal[1] + N[8 + e] * normal[2]), 0.0f);
+                p[e] = clampF(M[e] * pos[0] + M[4 + e] * pos[1] + M[8 + e] * pos[2] + M[12 + e]);
+            }
+            for (int e = 0; e < 4; ++e)
+                c[e] = clampF(L[e] * l[0] + L[4 + e] * l[1] + L[8 + e] * l[2] + L[12 + e] * l[3] + ambient[e]);
+            const float q = p[3] != 0.0f ? 1.0f / p[3] : 0.0f;
+            float stq[4];
+            for (int e = 0; e < 4; ++e)
+                stq[e] = clampF(st[e] * q);
+            std::memcpy(out, stq, 16);
+            int32_t rgba[4];
+            for (int e = 0; e < 4; ++e)
+                rgba[e] = ftoi(std::min(clampF(c[e] * colour[e]), 255.0f), 0);
+            std::memcpy(out + 16, rgba, 16);
+            std::memcpy(out + 32, normal, 16);
+            int32_t xyz[4];
+            for (int e = 0; e < 3; ++e)
+                xyz[e] = ftoi(clampF(p[e] * q), 4);
+            g_zMin = std::min<int64_t>(g_zMin, static_cast<uint32_t>(xyz[2]));
+            g_zMax = std::max<int64_t>(g_zMax, static_cast<uint32_t>(xyz[2]));
+            std::memcpy(&xyz[3], &pos[3], 4);
+            std::memcpy(out + 48, xyz, 16);
+            return p[3];
+        }
+
+        // The clip pass's six CLIP flags for a vector against its w (as CLIPW: +x, -x, +y, -y, +z, -z beyond |w|).
+        uint32_t clipFlags(const float *v)
+        {
+            const float w = std::fabs(v[3]);
+            return (v[0] > w ? 1u : 0u) | (v[0] < -w ? 2u : 0u) | (v[1] > w ? 4u : 0u) | (v[1] < -w ? 8u : 0u) |
+                   (v[2] > w ? 16u : 0u) | (v[2] < -w ? 32u : 0u);
+        }
+
+        // The clip pass (the mini-games' form, 254 pairs, with its clipper; it runs before the lit mesh on the same
+        // batch), read from its microcode: per vertex the frustum position f = C (position, 1) (C: 768-771, columns)
+        // and the guard band's g = f * 772 + f.w * 773, each CLIPW-tested. A strip triangle (not culled before: its last
+        // vertex's position w negative) whose three vertices lie beyond one plane of the frustum gets ADC (779.w on its
+        // last vertex's w): not drawn. One with a vertex beyond the guard band goes to the clipper, which kicks the part
+        // inside itself, and gets ADC too. The guard band keeps the GS's 12.4 coordinates in range: a vertex past it
+        // (one just before the eye, or far to a side) projects beyond what XYZ2's 16 bits hold, and the triangle drawn
+        // whole wraps into a shape across the screen (Wishi Washi's window frames as the camera passes them).
+        // Here the clipped polygon is cut against the guard band's six planes in homogeneous space (the vertices'
+        // inputs interpolated: the position, ST, colour and normal), made into lit mesh vertices (litVertex) and drawn as
+        // a fan with the batch's PRIM, before the batch, as the clipper kicks it before the lit mesh does.
+        void clipPass(uint32_t batch, uint32_t count, const uint64_t tag[2], std::vector<uint8_t> &packet)
+        {
+            const float *C = vec(768), *scale = vec(772), *offset = vec(773);
+            struct In
+            {
+                float g[4];   // the guard band's position
+                float a[16];  // st, colour, normal, position
+            };
+            static std::vector<In> in;
+            static std::vector<uint32_t> frustum, guard;
+            in.resize(count);
+            frustum.resize(count);
+            guard.resize(count);
+            for (uint32_t k = 0; k < count; ++k)
+            {
+                const uint32_t v = batch + 2 + k * 4;
+                const float *pos = vec(v + 3);
+                float f[4];
+                for (int e = 0; e < 4; ++e)
+                    f[e] = clampF(C[e] * pos[0] + C[4 + e] * pos[1] + C[8 + e] * pos[2] + C[12 + e]);
+                for (int e = 0; e < 4; ++e)
+                    in[k].g[e] = clampF(f[e] * scale[e] + offset[e] * f[3]);
+                for (int q = 0; q < 4; ++q)
+                    std::memcpy(in[k].a + q * 4, vec(v + q), 16);
+                in[k].a[15] = 1.0f; // the position's w is its flags word, not a coordinate
+                frustum[k] = clipFlags(f);
+                guard[k] = clipFlags(in[k].g);
+            }
+            const uint32_t prim = (static_cast<uint32_t>(tag[0] >> 47) & 0x7F8u) | 5u; // a fan, the batch's shading
+            static std::vector<uint8_t> clipped;
+            clipped.clear();
+            for (uint32_t k = 2; k < count; ++k)
+            {
+                uint8_t *last = packet.data() + 16 + size_t(k) * 64 + 48;
+                if (last[13] & 0x80) // culled before (the cull pass's 779.w), or a strip's start
+                    continue;
+                if (frustum[k - 2] & frustum[k - 1] & frustum[k])
+                {
+                    last[13] |= 0x80;
+                    continue;
+                }
+                if (!(guard[k - 2] | guard[k - 1] | guard[k]))
+                    continue;
+                last[13] |= 0x80;
+                // Sutherland-Hodgman against the six planes w - x >= 0, w + x >= 0, ... in the guard band's space.
+                static std::vector<In> poly, next;
+                poly.assign({in[k - 2], in[k - 1], in[k]});
+                for (int plane = 0; plane < 6 && !poly.empty(); ++plane)
+                {
+                    const int axis = plane / 2;
+                    const float sign = (plane & 1) ? 1.0f : -1.0f;
+                    auto dist = [&](const In &x) { return x.g[3] + sign * x.g[axis]; };
+                    next.clear();
+                    for (size_t i = 0; i < poly.size(); ++i)
+                    {
+                        const In &a = poly[i], &b = poly[(i + 1) % poly.size()];
+                        const float da = dist(a), db = dist(b);
+                        if (da >= 0.0f)
+                            next.push_back(a);
+                        if ((da >= 0.0f) != (db >= 0.0f))
+                        {
+                            const float t = da / (da - db);
+                            In m;
+                            for (int e = 0; e < 4; ++e)
+                                m.g[e] = a.g[e] + (b.g[e] - a.g[e]) * t;
+                            for (int e = 0; e < 16; ++e)
+                                m.a[e] = a.a[e] + (b.a[e] - a.a[e]) * t;
+                            next.push_back(m);
+                        }
+                    }
+                    poly.swap(next);
+                }
+                if (poly.size() < 3)
+                    continue;
+                const uint64_t fanTag[2] = {static_cast<uint64_t>(poly.size()) | (1ull << 15) | (1ull << 46) |
+                                                (static_cast<uint64_t>(prim) << 47) | (4ull << 60),
+                                            tag[1]};
+                const size_t at = clipped.size();
+                clipped.resize(at + 16 + poly.size() * 64);
+                std::memcpy(clipped.data() + at, fanTag, 16);
+                for (size_t i = 0; i < poly.size(); ++i)
+                {
+                    In &x = poly[i];
+                    const uint32_t flags = 0; // drawn: no ADC
+                    std::memcpy(x.a + 15, &flags, 4);
+                    litVertex(x.a, x.a + 4, x.a + 8, x.a + 12, clipped.data() + at + 16 + i * 64);
+                }
+            }
+            if (!clipped.empty())
+                eyetoy::gs::packets(clipped.data(), clipped.size());
         }
 
         // The lit mesh (the image uploaded at pair 0, 150 pairs; entries 0 / 2 / 4 take the batch at 0 / 256 / 512).
@@ -153,14 +314,16 @@ namespace eyetoy::vu1
         // normals' light matrix (columns), 808-811 the lights' colours (columns), 812 the ambient. Per vertex, as the
         // microcode computes it: l = max(N * normal, 0), p = M * (position, 1), q = 1 / p.w, colour = min((lights * l
         // + ambient) * colour, 255) truncated, ST = st * q, XYZ = p * q in 12.4; the tag and the vertices are kicked.
-        bool litMesh(uint32_t batch)
+        bool litMesh(uint32_t batch, bool clip = false)
         {
             const uint32_t qwords = word(batch)[1];
             const uint32_t n = qwords / 4;
             uint64_t tag[2];
             std::memcpy(tag, g_mem + 16 * ((batch + 1) & 0x3FF), 16);
             const uint32_t nloop = tag[0] & 0x7FFF;
-            ++g_tags[{tag[1], static_cast<uint32_t>((tag[0] >> 47) & 0x7FF) | static_cast<uint32_t>((tag[0] >> 46) & 1) << 12}];
+            static const bool traced = std::getenv("EYETOY_TRACE_VU1") != nullptr; // the tags are counted for its report
+            if (traced)
+                ++g_tags[{tag[1], static_cast<uint32_t>((tag[0] >> 47) & 0x7FF) | static_cast<uint32_t>((tag[0] >> 46) & 1) << 12}];
             const uint32_t count = std::min(n, nloop);
             // The game's tag for these batches: PACKED, PRE (a triangle strip), NREG 4, REGS ST RGBAQ NOP XYZ2 (0x5f12).
             // A start whose quadword 1 is not that tag is another layout of batch (counted, not drawn).
@@ -197,47 +360,27 @@ namespace eyetoy::vu1
                             done = true;
                         }
                 }
-            const float *M = vec(800), *N = vec(804), *L = vec(808), *ambient = vec(812);
-            std::vector<uint8_t> packet(16 + size_t(count) * 64);
+            static std::vector<uint8_t> packet; // kept between batches (one allocation, not one a batch)
+            packet.resize(16 + size_t(count) * 64);
             float w1 = 1.0f, w2 = 1.0f; // the two vertices before: a strip's triangle is its last three
             std::memcpy(packet.data(), tag, 16);
             for (uint32_t k = 0; k < count; ++k)
             {
                 const uint32_t v = batch + 2 + k * 4;
-                const float *st = vec(v), *colour = vec(v + 1), *normal = vec(v + 2), *pos = vec(v + 3);
-                float l[4], p[4], c[4];
-                for (int e = 0; e < 4; ++e)
-                {
-                    l[e] = std::max(clampF(N[e] * normal[0] + N[4 + e] * normal[1] + N[8 + e] * normal[2]), 0.0f);
-                    p[e] = clampF(M[e] * pos[0] + M[4 + e] * pos[1] + M[8 + e] * pos[2] + M[12 + e]);
-                }
-                for (int e = 0; e < 4; ++e)
-                    c[e] = clampF(L[e] * l[0] + L[4 + e] * l[1] + L[8 + e] * l[2] + L[12 + e] * l[3] + ambient[e]);
-                const float q = p[3] != 0.0f ? 1.0f / p[3] : 0.0f;
                 uint8_t *out = packet.data() + 16 + size_t(k) * 64;
-                float stq[4];
-                for (int e = 0; e < 4; ++e)
-                    stq[e] = clampF(st[e] * q);
-                std::memcpy(out, stq, 16);
-                int32_t rgba[4];
-                for (int e = 0; e < 4; ++e)
-                    rgba[e] = ftoi(std::min(clampF(c[e] * colour[e]), 255.0f), 0);
-                std::memcpy(out + 16, rgba, 16);
-                std::memcpy(out + 32, normal, 16);
-                int32_t xyz[4];
-                for (int e = 0; e < 3; ++e)
-                    xyz[e] = ftoi(clampF(p[e] * q), 4);
-                g_zMin = std::min<int64_t>(g_zMin, static_cast<uint32_t>(xyz[2]));
-                g_zMax = std::max<int64_t>(g_zMax, static_cast<uint32_t>(xyz[2]));
-                std::memcpy(&xyz[3], &pos[3], 4); // .w is not written: the position's own (its ADC bit: the passes' flags)
-                // The clip-flag pass (answered below) keeps the triangles that reach behind the eye from being drawn:
-                // here, a triangle with a vertex at w <= 0 gets ADC (bit 15 of .w) on its last vertex.
-                if (p[3] <= 0.0f || w1 <= 0.0f || w2 <= 0.0f)
-                    xyz[3] |= 0x8000;
-                w2 = w1;
-                w1 = p[3];
-                std::memcpy(out + 48, xyz, 16);
+                const float w = litVertex(vec(v), vec(v + 1), vec(v + 2), vec(v + 3), out);
+                if (!clip)
+                {
+                    // Without the clip pass: a triangle with a vertex at w <= 0 (reaching behind the eye) gets ADC
+                    // (bit 15 of XYZ2's .w) on its last vertex.
+                    if (w <= 0.0f || w1 <= 0.0f || w2 <= 0.0f)
+                        out[48 + 13] |= 0x80;
+                    w2 = w1;
+                    w1 = w;
+                }
             }
+            if (clip)
+                clipPass(batch, count, tag, packet);
             eyetoy::gs::packets(packet.data(), packet.size());
             return true;
         }
@@ -362,7 +505,8 @@ namespace eyetoy::vu1
                       // after it) and keeps the sprites' camera; +14 kicks the two quadwords unpacked at TOP + 256 (a GIF
                       // packet) as they are; +18 draws sixteen sprites (sprites(), below)
             Cull,     // entries +0 / +3 / +6; its end patched "b 6" (or into the clip pass) on to the lit mesh
-            Clip,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh
+            Clip,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh (the hub's form: flags only)
+            ClipFull, // the same entries, the mini-games' form with its clipper (clipPass)
             Skin,     // entries +0 / +2 / +4; its end "b 6" into the lit mesh
             Burst,    // 177 pairs: +1 kicks TOP + 256, +5 keeps the UVs and spread, +12 a burst of sprites (burst())
         };
@@ -400,10 +544,10 @@ namespace eyetoy::vu1
             // triangles reaching behind the eye, is the lit mesh's. Two forms: the hub's (154 pairs, the batch's address
             // in vi12: flags only) and the mini-games' (254 pairs, vi13, with the clipper). +0 "b +7", +1 "iaddiu vi12 /
             // vi13, vi0, 0", +6 "ilw.w vi12 / vi13, 776(vi0)".
-            else if (pairs >= 150 && lower(0) == 0x40000006u &&
-                     ((lower(1) == 0x100c0000u && lower(6) == 0x082c0308u) ||
-                      (lower(1) == 0x100d0000u && lower(6) == 0x082d0308u)))
+            else if (pairs >= 150 && lower(0) == 0x40000006u && lower(1) == 0x100c0000u && lower(6) == 0x082c0308u)
                 kind = Kind::Clip;
+            else if (pairs >= 250 && lower(0) == 0x40000006u && lower(1) == 0x100d0000u && lower(6) == 0x082d0308u)
+                kind = Kind::ClipFull;
             // The bursts: +1 "xtop vi1", +3 "xgkick vi1", +19 "rinit R, vf11x".
             else if (pairs == 177 && lower(1) == 0x800106bcu && lower(3) == 0x80000efcu && lower(19) == 0x80005c3eu)
                 kind = Kind::Burst;
@@ -565,6 +709,19 @@ namespace eyetoy::vu1
             kick(top + 18);
         }
 
+        // Whether a pass's last pair (patched by the game: "b 6" into the lit mesh, or into a clip pass) goes on into the
+        // mini-games' clip pass (B: lower opcode 0x20, an 11-bit offset from the next pair).
+        bool endsInClip(uint32_t endPair)
+        {
+            const uint32_t w = g_micro[(endPair & 0x7FF) * 2];
+            if ((w >> 25) != 0x20)
+                return false;
+            const int32_t offset = static_cast<int32_t>(w << 21) >> 21;
+            const uint32_t target = (endPair + 1 + offset) & 0x7FF;
+            const auto known = g_kinds.find(g_imageOf[target]);
+            return g_imageOf[target] && known != g_kinds.end() && known->second == Kind::ClipFull;
+        }
+
         void start(uint32_t pair)
         {
             Vif &f = g_vif;
@@ -610,19 +767,23 @@ namespace eyetoy::vu1
                 if (rel == 0 || rel == 3 || rel == 6)
                 {
                     cull(rel / 3 * 256);
-                    done = litMesh(rel / 3 * 256);
+                    done = litMesh(rel / 3 * 256, endsInClip(g_uploadAt[pair] + 227));
                 }
                 break;
             case Kind::Skin:
                 if (rel == 0 || rel == 2 || rel == 4)
                 {
                     skin(rel / 2 * 256);
-                    done = litMesh(rel / 2 * 256);
+                    done = litMesh(rel / 2 * 256, endsInClip(g_uploadAt[pair] + 151));
                 }
                 break;
             case Kind::Clip:
                 if (rel == 0 || rel == 2 || rel == 4)
                     done = litMesh(rel / 2 * 256);
+                break;
+            case Kind::ClipFull:
+                if (rel == 0 || rel == 2 || rel == 4)
+                    done = litMesh(rel / 2 * 256, true);
                 break;
             case Kind::Burst:
                 if (rel == 1)

@@ -10,6 +10,7 @@
 // The quantiser matrix is MPEG's default intra matrix (sceIpuInit loads it).
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace eyetoy::ipum
@@ -29,6 +30,8 @@ namespace eyetoy::ipum
     // Decodes a stream into `p` (sized by the caller: its width and height say how many macroblocks). False when the
     // stream ends early or holds a code the decoder does not know (the rest of the picture is left as it was).
     bool decode(const uint8_t *stream, size_t bytes, Picture &p);
+    // Where and why the last decode on this thread stopped (empty after a whole one).
+    std::string lastFailure();
 
     // The MPEG-1 elementary stream of one picture (a sequence header, a GOP, an I picture, one slice): the same
     // macroblocks, for checking the codec against another decoder (tools/ipum_check.cpp).

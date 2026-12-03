@@ -116,7 +116,8 @@ if(MINGW)
 endif()
 # The camera's video files (and, in the window build, the webcam): Windows' Media Foundation.
 if(WIN32)
-  set(eyetoy_camera_libraries mfplat mfreadwrite mf mfuuid ole32)
+  # The EyeToy itself: WinUSB, and SetupAPI to bind it (runtime/eyetoy_ov519.cpp, runtime/eyetoy_winusb_setup.cpp).
+  set(eyetoy_camera_libraries mfplat mfreadwrite mf mfuuid ole32 winusb setupapi newdev shell32)
   target_link_libraries(eyetoy-headless PRIVATE ${eyetoy_camera_libraries})
 endif()
 

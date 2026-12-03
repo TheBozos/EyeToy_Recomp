@@ -241,6 +241,8 @@ namespace eyetoy::ipum
             }
             void skip(int n) { pos_ += size_t(n); }
             bool over() const { return pos_ > bits_; }
+            size_t position() const { return pos_; }
+            size_t size() const { return bits_; }
 
         private:
             const uint8_t *data_;
@@ -465,6 +467,10 @@ namespace eyetoy::ipum
             bool nonLinear = false, mpeg1 = true, intraVlc = false;
         };
 
+        // Why the last decode stopped (lastFailure()).
+        thread_local std::string g_failure;
+        thread_local const char *g_why = "";
+
         bool decodeBlock(BitReader &r, const Flags &f, bool luma, int scale, int &predictor, int out[64])
         {
             // DC size.
@@ -478,7 +484,10 @@ namespace eyetoy::ipum
                     break;
                 }
             if (size < 0)
+            {
+                g_why = "no DC size code";
                 return false;
+            }
             int diff = 0;
             if (size)
             {
@@ -522,14 +531,20 @@ namespace eyetoy::ipum
                 {
                     const auto &e = t.byPrefix[r.peek(16)];
                     if (!e.length)
+                    {
+                        g_why = "no AC code";
                         return false;
+                    }
                     r.skip(e.length);
                     run = e.run;
                     level = r.get(1) ? -int(e.level) : int(e.level);
                 }
                 k += run;
                 if (k > 63 || r.over())
+                {
+                    g_why = r.over() ? "the stream ended" : "past coefficient 63";
                     return false;
+                }
                 // Dequantisation: MPEG-1 (scale * W * level / 8, made odd) or MPEG-2 (qs * W * level / 32).
                 const int a = level < 0 ? -level : level;
                 int v;
@@ -549,6 +564,7 @@ namespace eyetoy::ipum
             if (!f.mpeg1 && !(sum & 1))
                 coef[63] ^= 1; // MPEG-2's mismatch control
             inverseDct(coef, out);
+            g_why = "the stream ended";
             return !r.over();
         }
 
@@ -610,19 +626,47 @@ namespace eyetoy::ipum
         const int mbw = p.width / 16, mbh = p.height / 16, cw = p.width / 2;
         int scale = 1;
         const int reset = 1 << (7 + f.dcPrecision);
+        g_failure.clear();
+        int failX = 0, failY = 0, failBlock = -1;
+        auto fail = [&](const char *why) {
+            char text[160];
+            std::snprintf(text, sizeof text, "macroblock (%d, %d) of %dx%d, block %d, bit %zu of %zu: %s", failX, failY,
+                          mbw, mbh, failBlock, r.position(), r.size(), why);
+            g_failure = text;
+            return false;
+        };
         int pred[3] = {reset, reset, reset};
         int block[64];
-        for (int my = 0; my < mbh; ++my)
-            for (int mx = 0; mx < mbw; ++mx)
+        // The camera's own streams skip macroblocks (an address increment past 1): those keep what the picture held,
+        // and the DC predictors start again after them, as in MPEG.
+        for (int index = 0; index < mbw * mbh; ++index)
             {
-                if (mx || my)
+                if (index)
                 {
-                    int inc;
-                    while ((inc = readAddressIncrement(r)) == 0) // stuffing
-                        ;
-                    if (inc < 0)
-                        return false;
+                    int inc = 0, step;
+                    while ((step = readAddressIncrement(r)) == 0 || step == -1) // stuffing; escape: 33 more
+                        if (step == -1)
+                            inc += 33;
+                    if (step < 0)
+                    {
+                        failX = index % mbw;
+                        failY = index / mbw;
+                        failBlock = -1;
+                        return fail("no address increment code");
+                    }
+                    inc += step;
+                    if (inc > 1)
+                    {
+                        pred[0] = pred[1] = pred[2] = reset;
+                        index += inc - 1;
+                        if (index >= mbw * mbh)
+                            return fail("an address increment past the picture");
+                    }
                 }
+                const int mx = index % mbw, my = index / mbw;
+                failX = mx;
+                failY = my;
+                failBlock = -1;
                 // Macroblock type (B.2, I pictures): 1 intra, 01 intra with quantiser (the first: always read).
                 bool quant;
                 if (r.peek(1))
@@ -636,26 +680,31 @@ namespace eyetoy::ipum
                     quant = true;
                 }
                 else
-                    return false;
+                    return fail("no macroblock type code");
                 if (mx == 0 && my == 0)
                     scale = int(r.get(5));
                 else if (quant)
                     scale = int(r.get(5)); // not in the camera's streams: the game would not read it either
                 for (int b = 0; b < 4; ++b)
                 {
+                    failBlock = b;
                     if (!decodeBlock(r, f, true, scale, pred[0], block))
-                        return false;
+                        return fail(g_why);
                     put8x8(p.y, p.width, mx * 16 + (b & 1) * 8, my * 16 + (b >> 1) * 8, block);
                 }
+                failBlock = 4;
                 if (!decodeBlock(r, f, false, scale, pred[1], block))
-                    return false;
+                    return fail(g_why);
                 put8x8(p.cb, cw, mx * 8, my * 8, block);
+                failBlock = 5;
                 if (!decodeBlock(r, f, false, scale, pred[2], block))
-                    return false;
+                    return fail(g_why);
                 put8x8(p.cr, cw, mx * 8, my * 8, block);
             }
         return true;
     }
+
+    std::string lastFailure() { return g_failure; }
 
     std::vector<uint8_t> toMpeg1(const std::vector<uint8_t> &stream, int width, int height)
     {

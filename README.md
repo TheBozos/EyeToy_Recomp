@@ -30,8 +30,10 @@ sound driver and file system, plays its intro movies (decoded natively, picture 
 and runs all twelve mini-games with their music and the Playroom's fourteen camera effects. Its 2D (menus, text,
 icons, the camera's picture) and its 3D (the logo, the mascot, the mini-games' models, skinned characters, particles) are drawn natively from the game's own display
 lists, VU1's programs answered in C++. The window build plays at full speed with sound and the PC's keyboard or
-gamepad. The menus and games are made for the camera: so far they are tested with a moving test camera and a recorded
-clip; the PC's webcam is next, and nothing has been played by hand yet.
+gamepad. The menus and games are made for the camera: they are tested with a moving test camera and a recorded clip,
+and **the original EyeToy works**, read natively over USB (Windows needs no extra driver download: the game binds
+Microsoft's own WinUSB to the camera on its first run, after one Windows prompt). Beat Freak and Wishi Washi have been
+played by hand with it.
 
 ### Screenshots
 
@@ -82,8 +84,9 @@ pattern): no real camera is ever opened.
 | **The camera**: a simulated camera (a plain grey picture: enough for the menus' "camera attached" checks) | ✅ |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
 | The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE`: a `.y4m`, or any video Windows plays) drives the menus and the games | ✅ |
-| The camera: a PC webcam or the EyeToy itself with a Windows driver (`EYETOY_CAMERA=webcam`, window build only, opened when the game starts the camera): written, not tried with a camera yet | 🔧 |
-| Mini-games playable: all eleven walks score from a moving video as the camera (FFmpeg's test pattern); none played by hand yet | 🔧 |
+| **The EyeToy itself** (USB, Windows): read natively as the game's own IOP driver does (OV519 set-up, its compressed frames decoded on the PC); WinUSB bound on the first run after one Windows prompt; used automatically when plugged in | ✅ |
+| The camera: a PC webcam (`EYETOY_CAMERA=webcam`, window build only): written, not tried yet | 🔧 |
+| Mini-games playable: all eleven walks score from a moving video as the camera (FFmpeg's test pattern); Beat Freak and Wishi Washi played by hand with the EyeToy | 🔧 |
 | The Playroom: all fourteen camera effects reached from the main menu and drawn over a clip camera; covering the lens goes back to the hub | ✅ |
 | Save states (`--save-state` / `--load-state`: the sound driver, VU1 and the GS saved with the game) | ✅ |
 | Full speed: the hub and the mini-games above 60 frames/s with the renderer (measured in hidden-window runs on one PC) | ✅ |

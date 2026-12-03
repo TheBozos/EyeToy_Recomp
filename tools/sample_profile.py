@@ -60,8 +60,9 @@ def image_base(pid):
     process = k32.OpenProcess(0x0410, False, pid)  # query information, read memory
     modules = (wt.HMODULE * 1)()
     needed = wt.DWORD()
-    for _ in range(200):
-        if psapi.EnumProcessModulesEx(process, modules, ctypes.sizeof(modules), ctypes.byref(needed), 3):
+    deadline = time.monotonic() + 5.0  # the loader may not have listed the exe yet
+    while time.monotonic() < deadline:
+        if psapi.EnumProcessModulesEx(process, modules, ctypes.sizeof(modules), ctypes.byref(needed), 3) and modules[0]:
             break
         time.sleep(0.01)
     k32.CloseHandle(process)
@@ -93,6 +94,7 @@ def main():
     command = args.command[1:] if args.command and args.command[0] == "--" else args.command
     command[0] = os.path.abspath(command[0])
     addresses, names = symbols(args.nm, command[0])
+    ctypes.WinDLL("winmm").timeBeginPeriod(1)  # 1 ms sleeps (Windows' default is about 15 ms)
     proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = image_base(proc.pid)
     slide = base - args.preferred_base if base else 0

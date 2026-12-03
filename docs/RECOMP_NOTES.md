@@ -696,3 +696,113 @@ header read) and the title screen shows a "Message Received" button top left; TR
 plays it to "The End". `tools/pads/video_message_save.txt` (fresh cards: record ten seconds and save) and
 `tools/pads/video_message_load.txt` (cards holding a message) are the two walks; `EYETOY_TRACE_MC=1` logs the game's
 card calls (open, read, write, close, chdir, getdir, delete, rename, setfileinfo) with their paths and results.
+
+## The EyeToy itself, on Windows (2026-12-03)
+
+The goal: a player gives the disc and starts the game, nothing else. Windows has no driver for the EyeToy's camera:
+the device (USB `VID_054C&PID_0155`) has two interfaces, the microphone (MI_01, Windows' own audio driver) and the
+camera (MI_00, vendor class 0xff: "drivers not installed", code 28). So the port reads the camera itself, as the
+game's IOP driver does, through Microsoft's WinUSB. No emulation: the camera's own compressed pictures are read from
+USB and decoded natively.
+
+**The driver** (`runtime/eyetoy_winusb_setup.cpp`). Windows' inbox, Microsoft-signed `winusb.inf` has a generic
+"WinUsb Device" model (hardware ID `USB\MS_COMP_WINUSB`, class USBDevice). Bound to the camera interface with SetupAPI
+(SetupDiBuildDriverInfoList on that INF alone, DI_FLAGSEX_ALLOWEXCLUDEDDRVS, SetupDiSetSelectedDriver, DiInstallDevice)
+and the interface GUID the port opens it by (`DeviceInterfaceGUIDs` = {B0B5B2E7-80F1-462B-B00D-68F9F5389D62}). Nothing
+is downloaded and no certificate is added. Binding a driver needs an administrator: the first time a played game finds
+an EyeToy without a driver it says why in a dialog, then runs itself again elevated with `--setup-eyetoy-camera` (one
+Windows prompt), once. Undo: Device Manager, "WinUsb Device", Uninstall device. A camera bound to another driver (a
+legacy EyeToy driver) is left alone and used as a webcam.
+
+**The camera** (`runtime/eyetoy_ov519.cpp`), read from OV519.IRX on the disc (it keeps its symbols):
+
+- register writes and reads are vendor control transfers (0x40 / 0xc0, request 1, the register as index, one byte);
+  the OV7648 sensor sits behind the bridge's I2C (0x42 register, 0x45 value, 0x47 = 1 to write; 0x43, 0x47 = 3 then 5,
+  0x45 to read; addresses 0x42 / 0x43; its ID 0x7f 0xa2);
+- `attach` takes the first alternate setting whose isochronous IN endpoint carries 896 bytes or more;
+- `camera_init`, `set_frame_rate`, `camera_set_mode` and `set_auto_compression` are replayed in order (their register
+  lists are in the source). The sensor's register 0x12 = 0x45 sets its mirror bit: the EyeToy mirrors its own picture,
+  so the port does not mirror it again. The LED is the bridge's register 0x71 bit 0, lit while the camera is open;
+- the stream is put together as `usb_data_ready` does: 16-byte chunks; ff ff ff 50 starts a frame (the marker chunk
+  dropped), ff ff ff 51 ends it, whole when that chunk's byte 9 is 0; chunks starting ffffffff are padding. A frame is
+  an "ipum" packet (the same the video messages store), its length written at +4 as `send_frame_to_ee` does.
+
+The camera's packets use what the encoder did not: MPEG-2 dequantisation (flags byte 0) and macroblock address
+increments above 1 (skipped macroblocks keep their picture). `runtime/eyetoy_ipum.cpp` decodes both now (still within
+the IDCT's rounding of FFmpeg).
+
+Two WinUSB findings. The isochronous packet descriptors' offsets on this PC wrap to 0 after 50 packets, so each
+packet's place is computed (k times the packet size) and the reported offsets are ignored: before that, pictures broke
+at random places. And a transfer is handed back whole: with 64 ms transfers the game saw a new picture every fourth
+frame, too few for its motion buttons (a wave needs motion on consecutive frames). Transfers of 8 ms, 16 kept queued,
+give every picture as it arrives (177 of 178 in a test). Each picture is decoded on the reader's thread; the game's
+thread takes the newest decoded picture and its packet (`sceVideo::get_bitstream` hands that packet to the video
+messages as it is).
+
+With no `EYETOY_CAMERA` set, a shown, played game uses the EyeToy when one is plugged in (bound or not), else the PC's
+webcam. `tools/eyetoy_camera_setup.cpp` prints the binding's state and binds; `tools/ov519_check.cpp` reads the
+camera and prints frame counts and decode results only. Neither saves a picture.
+
+Played by hand with the EyeToy (2026-12-03): the save dialog's Yes pressed by a wave, Beat Freak played, a profile
+made, Wishi Washi played.
+
+## Speed on the camera's screens (2026-12-03)
+
+With the EyeToy the game fell to 36 to 40 frames a second in the hub and on the profile screens, and the menus
+stuttered. Three causes, all in the renderer, none in the camera:
+
+- **The same textures decoded again.** In the hub the game uploads the camera's picture (320 x 240, CT32) into the GS
+  memory under its 256 x 1024 T4 texture and puts the texture back, every frame. The pages' generations moved, so the
+  texture was uploaded pixel by pixel and decoded again (262,144 texels) each frame. Now a texture whose pages changed
+  is first compared by the bytes it reads (its data and its palette: a hash): if they are those of a version decoded
+  before (three are kept per TEX0), that one is used. The GPU's copy is keyed by the texture object, so going back to
+  an older one sends it again, as it must.
+- **The same uploads swizzled again.** A transfer that fills whole pages (its width the buffer's, both multiples of the
+  page) writes one run of bytes from its BP. The second time the same data comes to the same place, the run is kept;
+  later it is copied back instead of written pixel by pixel. Four transfers are kept per place: on the name entry
+  screen two 256 x 1024 T4 textures take turns at one place several times a frame.
+- Smaller: the VU's FTOI used `ldexp` (a library call per component; now a multiply by 2^n, exact), the vertices'
+  32-bit V3 / V4 UNPACKs are copied as they are, the DMA's pieces are appended as runs, and buffers are kept between
+  batches.
+
+The hub walk runs in 7.5 s headless instead of 12.1 s. Name entry (the slowest screen, the camera on) went from 20 ms
+a frame to 11, the profile screens from 11 to 8. `EYETOY_TRACE_FRAMES=1` prints the host's time for every 60 frames
+and the slowest. The captured pictures are byte-identical to the previous build's (the hub walk, 12 frames; profile
+creation, 37 frames; Wishi Washi, 71 frames). With frames under the display's period the engine's pacer ends each
+frame on the display's refresh again, and the menus no longer stutter.
+
+## The clip pass: Wishi Washi's windows (2026-12-03)
+
+Played with the EyeToy, Wishi Washi's 3D broke: as the camera moved between windows, large polygons of the window
+frames and curtains covered the screen while the player was wiping. The mini-games' clip pass (254 pairs, uploaded at
+149 in Wishi Washi; the skinning pass's end, 832, and the relocated cull's, 1061, are patched "b 155" into it) had been
+answered by the lit mesh alone, leaving the clipping to the GPU. Its microcode, read from the frame's MPG uploads:
+
+- per vertex, f = C (position, 1) with C at 768-771 (columns), and the guard band's g = f * 772 + f.w * 773
+  (Wishi Washi: 772 = 0.625, 0.21875, 1, 1; 773 = 0), each tested with CLIPW;
+- a strip triangle not culled before (its last vertex's position w negative: the cull's 779.w) whose three vertices
+  lie beyond the same frustum plane gets ADC (779.w into its last vertex's w);
+- one with a vertex beyond the guard band goes to the clipper (`bal vi10, 425`, in the 254 pairs uploaded at 403),
+  which kicks the part inside itself, and gets ADC.
+
+The guard band keeps the GS's coordinates in range. A vertex past it (just before the eye, or far to a side)
+projects beyond what XYZ2's 16-bit 12.4 coordinates hold, and the triangle drawn whole wraps across the screen: the
+broken frames. `clipPass` in `runtime/eyetoy_vu1.cpp` does the same for the lit mesh's batch: the trivial rejection, and
+for a triangle crossing the guard band a Sutherland-Hodgman clip against its six planes in homogeneous space (the
+vertices' position, ST, colour and normal interpolated), each clipped polygon made into lit mesh vertices and drawn as
+a fan with the batch's PRIM before the batch. It applies to the batches that reach the full clip pass (started there,
+or through a cull or skinning pass whose end branches into it). The hub's flags-only form (154 pairs) is unchanged.
+
+After: every window of the Wishi Washi walk draws whole, and things the broken polygons hid show (a lamp and a
+gecko at one window, a creature at another). The hub walk and profile creation are byte-identical to before.
+
+## The picture bobbing up and down (2026-12-03)
+
+The game draws 640 x 224 fields, as on a TV. Every other frame it moves context 1's XYOFFSET down by half a line:
+(1728, 1936.0), then (1728, 1936.5), traced with `EYETOY_TRACE_OFFSET=1` (the offsets each frame, printed at the
+frame's end). On an interlaced TV that half line puts each field on its own lines. Drawn progressively and scaled to
+the window (224 lines to 720 or 1080), it became a 2 to 5 pixel jump of the whole picture at 30 Hz. The player saw
+the screen "going up and down a lot".
+
+vertexKick now takes the Y offset in whole lines only (`& 0xFFF0`), so every frame is drawn in one place. In the hub's
+still frames, consecutive captures went from a 2 pixel shift each frame (720 lines) to identical pictures.

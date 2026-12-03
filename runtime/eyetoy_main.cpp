@@ -11,6 +11,7 @@
 #include "bozo/port.h"
 #include "eyetoy_functions.h"
 #include "eyetoy_port.h"
+#include "eyetoy_winusb_setup.h"
 #ifdef EYETOY_WITH_WINDOW
 #include "bozo/app/app.h"
 #include "bozo/app/audio_device.h"
@@ -32,6 +33,11 @@
 
 int main(int argc, char **argv)
 {
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+    // The elevated run the game starts to give the EyeToy its driver (runtime/eyetoy_winusb_setup.h): that only.
+    if (argc == 2 && std::strcmp(argv[1], "--setup-eyetoy-camera") == 0)
+        return eyetoy::winusb::setupCommand();
+#endif
 #ifdef EYETOY_WITH_WINDOW
     // The port as a PC game: its user folder (%APPDATA%\EyeToy_Recomp: the memory cards, input.ini, video.ini).
     bozo::app::setIdentity({"EyeToy: Play", "EyeToy_Recomp", "", "SCUS_973.19"});
@@ -130,7 +136,8 @@ int main(int argc, char **argv)
 #endif
     options.realTime = playing;
     // The PC's webcam (EYETOY_CAMERA=webcam) only in a shown window: a hidden or headless run never opens a camera.
-    eyetoy::allowWebcam(playing);
+    // A scripted run (--pad-script) never opens one either, even in a shown window.
+    eyetoy::allowWebcam(playing && options.padScript.empty());
 #ifdef EYETOY_WITH_WINDOW
     // The memory cards of a played game live in the user folder, so the profiles and the progress outlive the session.
     // Scripted and hidden runs keep fresh cards in memory unless given --card-dir, so a test never touches the player's
@@ -201,6 +208,25 @@ int main(int argc, char **argv)
         }
 #endif
         eyetoy::traceRpc(f);
+        // EYETOY_TRACE_FRAMES=1: the host's time for each 60 frames and the slowest of them (where a screen is slow).
+        static const bool traceFrames = std::getenv("EYETOY_TRACE_FRAMES") != nullptr;
+        if (traceFrames)
+        {
+            using Clock = std::chrono::steady_clock;
+            static Clock::time_point last = Clock::now(), batch = last;
+            static double worst = 0.0;
+            const Clock::time_point now = Clock::now();
+            worst = std::max(worst, std::chrono::duration<double, std::milli>(now - last).count());
+            last = now;
+            if ((f + 1) % 60 == 0)
+            {
+                std::printf("[eyetoy:time] frames %llu-%llu: %.1f ms, the slowest %.2f ms\n", (unsigned long long)(f - 59),
+                            (unsigned long long)f, std::chrono::duration<double, std::milli>(now - batch).count(), worst);
+                std::fflush(stdout);
+                batch = now;
+                worst = 0.0;
+            }
+        }
         if (f % 60 == 0)
             std::printf("[eyetoy] frame=%llu pc=%x cycles=%llu\n", (unsigned long long)f, ctx->pc,
                         (unsigned long long)d.now());

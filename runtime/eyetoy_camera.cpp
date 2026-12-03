@@ -14,8 +14,12 @@
 // answered -1 as a driver with nothing attached fails), "synthetic" (the default: a generated picture, no device is
 // opened), "clip:FILE" (a recorded clip: YUV4MPEG2 read here, below; any other video Windows plays, through Media
 // Foundation: runtime/eyetoy_camera_mf.cpp), "webcam[:N]" (the PC's webcam, in the window build only, opened when the
-// game starts the camera). A headless or hidden run never opens a real camera: the headless build has no webcam code.
+// game starts the camera), "eyetoy" (the EyeToy itself through WinUSB: runtime/eyetoy_ov519.cpp; the window build on
+// Windows). Unset in a played window (shown, no pad script): the EyeToy when one is plugged in, else the PC's first
+// webcam. A headless, hidden or scripted run never opens a real camera: the headless build has no webcam code.
 #include "eyetoy_camera_mf.h"
+#include "eyetoy_ov519.h"
+#include "eyetoy_winusb_setup.h"
 #include "eyetoy_functions.h"
 #include "eyetoy_ipum.h"
 #include "eyetoy_port.h"
@@ -119,14 +123,29 @@ namespace eyetoy
             return true;
         }
 
-        enum class Source { None, Synthetic, Clip, Video, Webcam };
+        enum class Source { None, Synthetic, Clip, Video, Webcam, EyeToy };
         bool g_webcamAllowed = false; // the window build, shown: set by eyetoy_main.cpp
         int g_webcamIndex = 0;
         Source source()
         {
             static const Source s = [] {
                 const char *v = std::getenv("EYETOY_CAMERA");
-                const std::string name = v ? v : "synthetic";
+                std::string name = v ? v : "synthetic";
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+                // A played game: the EyeToy when one is plugged in (with or without its driver yet), else the webcam.
+                if (!v && g_webcamAllowed)
+                {
+                    const winusb::Status s = winusb::status();
+                    name = s == winusb::Status::WinUsb || s == winusb::Status::NoDriver ? "eyetoy" : "webcam";
+                }
+                if (name == "eyetoy")
+                {
+                    if (g_webcamAllowed)
+                        return Source::EyeToy;
+                    std::fprintf(stderr, "[eyetoy:camera] no EyeToy in a headless, hidden or scripted run: synthetic\n");
+                    return Source::Synthetic;
+                }
+#endif
                 if (name == "none")
                     return Source::None;
                 if (name.rfind("clip:", 0) == 0)
@@ -197,6 +216,7 @@ namespace eyetoy
         // table), the camera configured. With a source: initialised (2). Without: no camera (0), as sceCamera::init
         // failing leaves it.
         uint32_t g_ov519Stream = 0; // the camera's stream (ov519VideoStream::init's this)
+        uint32_t g_streamFps = 60;  // the frame rate the game asked for
 
         void streamInit(uint8_t *, R5900Context *ctx, Runtime *)
         {
@@ -208,9 +228,10 @@ namespace eyetoy
             wr32(self + 0x14, size == 1 ? 112 : size == 2 ? 480 : 240);
             const uint8_t state = source() == Source::None ? 0 : 2;
             wr8(self + 0x24, state);
+            g_streamFps = ctx->r[7].uw[0] ? ctx->r[7].uw[0] : 60;
             std::printf("[eyetoy:camera] ov519VideoStream::init: format %u, size %u (%ux%u), %u fps: %s\n",
                         ctx->r[5].uw[0] & 0xFFu, size, rd32(self + 0x10), rd32(self + 0x14), ctx->r[7].uw[0],
-                        !state ? "no camera" : source() == Source::Clip || source() == Source::Video ? "recorded clip" : source() == Source::Webcam ? "webcam" : "synthetic camera");
+                        !state ? "no camera" : source() == Source::Clip || source() == Source::Video ? "recorded clip" : source() == Source::Webcam ? "webcam" : source() == Source::EyeToy ? "the EyeToy" : "synthetic camera");
             ret(ctx, state ? state : -1);
         }
 
@@ -222,6 +243,70 @@ namespace eyetoy
         }
 
         uint64_t g_streamStart = 0; // the game frame the stream started at (the clip's time)
+
+        // The EyeToy itself (Source::EyeToy): the camera's newest packet, as it sent it, and its picture decoded.
+        struct EyeToyState
+        {
+            int width = 0, height = 0;      // the size it is open at
+            bool setupTried = false;        // the driver's set-up is asked for once a session
+            std::vector<uint8_t> packet;    // the newest packet
+            uint32_t packetFrame = ~0u;     // the stream frame it came with
+            std::vector<uint8_t> incoming;  // the packet being taken from the reader
+            ipum::Picture picture;          // the newest packet decoded
+            bool havePicture = false;
+        } g_eyetoy;
+
+#if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
+        // Opens the EyeToy at the stream's size (again when the game asks for another), setting up its driver first
+        // when it has none.
+        void startEyeToy(int width, int height)
+        {
+            EyeToyState &e = g_eyetoy;
+            if (ov519::isOpen() && e.width == width && e.height == height)
+                return;
+            if (winusb::status() == winusb::Status::NoDriver)
+            {
+                if (e.setupTried)
+                    return;
+                e.setupTried = true;
+                if (!winusb::askAndInstall())
+                    return;
+            }
+            std::string error;
+            if (!ov519::open(width, height, static_cast<int>(g_streamFps), error))
+            {
+                std::fprintf(stderr, "[eyetoy:camera] the EyeToy is not used (%s): a grey picture\n", error.c_str());
+                return;
+            }
+            static bool closeAtExit = false;
+            if (!closeAtExit)
+            {
+                closeAtExit = true;
+                std::atexit([] { ov519::close(); }); // its LED off
+            }
+            e.width = width;
+            e.height = height;
+            e.picture.resize(width, height);
+            e.havePicture = false;
+            std::printf("[eyetoy:camera] the EyeToy: %dx%d at %u frames a second\n", width, height, g_streamFps);
+        }
+
+        // The camera's newest packet and its picture (decoded on the reader's thread): true when there is a picture (a
+        // packet that fails to decode keeps the last one).
+        bool eyetoyFrame(uint32_t frame)
+        {
+            EyeToyState &e = g_eyetoy;
+            if (!ov519::isOpen())
+                return false;
+            if (ov519::latestPacket(e.incoming, &e.picture) && e.incoming.size() > 16 && e.incoming.size() <= 0x8000)
+            {
+                e.havePicture = e.picture.width == e.width && e.picture.height == e.height;
+                e.packet.swap(e.incoming);
+            }
+            e.packetFrame = frame;
+            return e.havePicture;
+        }
+#endif
 
         // ov519VideoStream::start / stop (this) 0x15c7f0 / 0x15c890: started (3) / initialised (2), as
         // sceVideoStream::start / stop set them; on the console they also tell the camera to stream or stop.
@@ -240,6 +325,8 @@ namespace eyetoy
                 if (!cameramf::openWebcam(g_webcamIndex))
                     std::fprintf(stderr, "[eyetoy:camera] the webcam is not used: a grey picture\n");
             }
+            if (source() == Source::EyeToy)
+                startEyeToy(static_cast<int>(rd32(self + 0x10)), static_cast<int>(rd32(self + 0x14)));
 #endif
             ret(ctx, 0);
         }
@@ -294,13 +381,29 @@ namespace eyetoy
         // EYETOY_CAMERA_MIRROR=0: the clip as it is (one recorded mirrored already).
         void blit16(uint32_t image, const uint8_t *plane, uint32_t w, uint32_t h)
         {
-            static const bool mirror = [] { const char *v = std::getenv("EYETOY_CAMERA_MIRROR"); return !(v && *v == '0'); }();
+            // The EyeToy mirrors its pictures itself (its sensor's register 0x12 = 0x45, as OV519.IRX sets it).
+            static const bool mirror = [] { const char *v = std::getenv("EYETOY_CAMERA_MIRROR"); return !(v && *v == '0'); }() &&
+                                       source() != Source::EyeToy;
             if (!image)
                 return;
             const uint32_t iw = rd32(image + 4), ih = rd32(image + 8), data = rd32(image + 0x14);
             if (!data || !iw || !ih || iw > 1024 || ih > 1024)
                 return;
             uint8_t *p = g_ram + (data & 0x1FFFFFFu);
+            if (iw == w && ih == h) // the same size (the usual case): no scaling
+            {
+                for (uint32_t y = 0; y < ih; ++y)
+                {
+                    const uint8_t *row = plane + size_t(y) * w;
+                    uint8_t *out = p + size_t(y) * iw * 2;
+                    for (uint32_t x = 0; x < iw; ++x)
+                    {
+                        out[x * 2] = row[mirror ? iw - 1 - x : x];
+                        out[x * 2 + 1] = 0;
+                    }
+                }
+                return;
+            }
             for (uint32_t y = 0; y < ih; ++y)
             {
                 const uint8_t *row = plane + size_t(y * h / ih) * w;
@@ -396,6 +499,15 @@ namespace eyetoy
                 g_planes = {f.y.data(), f.cb.data(), f.cr.data(), f.width, f.height, f.width, f.height};
                 blitFrame(self, f);
             }
+            else if (source() == Source::EyeToy && eyetoyFrame(frame))
+            {
+                const ipum::Picture &p = g_eyetoy.picture;
+                const uint32_t w = uint32_t(p.width), h = uint32_t(p.height);
+                g_planes = {p.y.data(), p.cb.data(), p.cr.data(), w, h, w / 2, h / 2};
+                blit16(rd32(self + 0x18), p.y.data(), w, h);
+                blit16(rd32(self + 0x1c), p.cr.data(), w / 2, h / 2);
+                blit16(rd32(self + 0x20), p.cb.data(), w / 2, h / 2);
+            }
 #endif
             else
             {
@@ -431,7 +543,8 @@ namespace eyetoy
 
         bool mirrored()
         {
-            static const bool on = [] { const char *v = std::getenv("EYETOY_CAMERA_MIRROR"); return !(v && *v == '0'); }();
+            static const bool on = [] { const char *v = std::getenv("EYETOY_CAMERA_MIRROR"); return !(v && *v == '0'); }() &&
+                                   source() != Source::EyeToy;
             return on;
         }
 
@@ -512,7 +625,19 @@ namespace eyetoy
                 wr32(stream + 0x28, buffer);
             }
             const uint32_t frame = rd32(stream + 0x0c);
-            if (buffer && (frame != g_packetFrame || buffer != g_packetBuffer))
+            // The EyeToy's own packet, as the camera compressed it (at the stream's size: it is open at that size).
+            const std::vector<uint8_t> &own = g_eyetoy.packet;
+            if (buffer && source() == Source::EyeToy && own.size() > 16 && own.size() <= 0x8000 &&
+                g_eyetoy.width == int(rd32(stream + 0x10)) && g_eyetoy.height == int(rd32(stream + 0x14)))
+            {
+                if (frame != g_packetFrame || buffer != g_packetBuffer)
+                {
+                    std::memcpy(g_ram + (buffer & 0x1FFFFFFu), own.data(), own.size());
+                    g_packetFrame = frame;
+                    g_packetBuffer = buffer;
+                }
+            }
+            else if (buffer && (frame != g_packetFrame || buffer != g_packetBuffer))
             {
                 const int w = int(rd32(stream + 0x10)) & ~15, h = int(rd32(stream + 0x14)) & ~15;
                 ipum::Picture p;

@@ -131,13 +131,23 @@ namespace eyetoy::gs
         struct Counts
         {
             uint64_t prims = 0, batches = 0, decoded = 0, uploads = 0, uploadBytes = 0, skipped = 0, uploadsSkipped = 0;
+            uint64_t uploadsRestored = 0; // repeated uploads copied back from a snapshot
+            uint64_t reused = 0; // textures whose pages changed back to contents decoded before
         } g_counts;
 
         // ---- Textures ------------------------------------------------------------------------------------------------
+        // A decoded texture and the contents it was decoded from (a hash of the bytes it reads, palette included).
+        struct Decoded
+        {
+            std::shared_ptr<Texture> texture;
+            uint64_t content = 0;
+        };
         struct Cached
         {
             std::shared_ptr<Texture> texture;
             uint64_t stamp = 0;
+            uint64_t content = 0;
+            std::array<Decoded, 3> older; // earlier contents at the same TEX0, newest first
         };
         std::unordered_map<uint64_t, Cached> g_textures;
         uint64_t g_frame = 0; // the frames begun (texture dumps)
@@ -164,6 +174,37 @@ namespace eyetoy::gs
             return h;
         }
 
+        // A hash of the bytes a texture reads: its data (blocks from TBP on) and, indexed, its palette's 1 KB at CBP
+        // (CSM1's 16 x 16 entries of CT32, or any CSA's 16).
+        uint64_t contentHash(uint32_t tbp, uint32_t span, uint32_t cbp, bool palette)
+        {
+            auto hash = [](uint64_t h, size_t at, size_t size) {
+                const size_t total = g_mem.size() * 4;
+                at = std::min(at, total);
+                size = std::min(size, total - at);
+                const uint8_t *p = bytes() + at;
+                uint64_t a = h, b = h ^ 0x9E3779B97F4A7C15ull; // two chains: half the multiply latency
+                size_t i = 0;
+                for (; i + 16 <= size; i += 16)
+                {
+                    uint64_t u, v;
+                    std::memcpy(&u, p + i, 8);
+                    std::memcpy(&v, p + i + 8, 8);
+                    a = (a ^ u) * 0xFF51AFD7ED558CCDull;
+                    b = (b ^ v) * 0xC4CEB9FE1A85EC53ull;
+                    a ^= a >> 29;
+                    b ^= b >> 31;
+                }
+                for (; i < size; ++i)
+                    a = (a ^ p[i]) * 0x100000001B3ull;
+                return (a ^ (b * 0x9E3779B97F4A7C15ull)) + size;
+            };
+            uint64_t h = hash(0x51ED270B27D2B4A1ull, size_t(tbp) * 256, span);
+            if (palette)
+                h = hash(h, size_t(cbp) * 256, 1024);
+            return h;
+        }
+
         std::shared_ptr<const Texture> texture(uint64_t tex0)
         {
             const uint32_t tbp = tex0 & 0x3FFF, tbw = (tex0 >> 14) & 0x3F, psm = (tex0 >> 20) & 0x3F;
@@ -177,6 +218,35 @@ namespace eyetoy::gs
             Cached &c = g_textures[key];
             if (c.texture && c.stamp == stamp)
                 return c.texture;
+            // Its pages changed. The game often puts another picture there and its own texture back, every frame (the
+            // camera's picture over the hub's 256 x 1024 T4 texture): the bytes the texture reads say whether it is
+            // one decoded already.
+            const uint64_t content = contentHash(tbp, span, cbp, indexed);
+            if (c.texture && c.content == content)
+            {
+                c.stamp = stamp;
+                return c.texture;
+            }
+            for (size_t i = 0; i < c.older.size(); ++i)
+                if (c.older[i].texture && c.older[i].content == content)
+                {
+                    Decoded found = std::move(c.older[i]);
+                    for (size_t j = i; j > 0; --j)
+                        c.older[j] = std::move(c.older[j - 1]);
+                    c.older[0] = {std::move(c.texture), c.content};
+                    c.texture = std::move(found.texture);
+                    c.content = content;
+                    c.stamp = stamp;
+                    ++g_counts.reused;
+                    return c.texture;
+                }
+            if (c.texture)
+            {
+                for (size_t j = c.older.size() - 1; j > 0; --j)
+                    c.older[j] = std::move(c.older[j - 1]);
+                c.older[0] = {std::move(c.texture), c.content};
+            }
+            c.content = content;
             auto t = std::make_shared<Texture>();
             t->width = tw;
             t->height = th;
@@ -492,7 +562,10 @@ namespace eyetoy::gs
             const Context &c = g_s.ctx[(attrs >> 9) & 1];
             GsVertex v;
             v.x = (float(x16) - float(c.xyoffset & 0xFFFF)) / 16.0f;
-            v.y = (float(y16) - float((c.xyoffset >> 32) & 0xFFFF)) / 16.0f;
+            // The game moves its Y offset half a line every other frame (an interlaced field's place on the TV: 1936.0, then
+            // 1936.5); drawn progressively and scaled to the window, that half line bobs the whole picture up and down at
+            // 30 Hz. Whole lines only: every frame in one place.
+            v.y = (float(y16) - float((c.xyoffset >> 32) & 0xFFF0)) / 16.0f;
             v.z = float(z);
             v.fog = float(fog) / 255.0f;
             v.rgba = static_cast<uint32_t>(g_s.rgbaq);
@@ -606,8 +679,44 @@ namespace eyetoy::gs
             uint64_t hash = 0;
             std::array<uint32_t, 7> place{}; // bp, bw, psm, x, y, width, height
             std::vector<std::pair<uint16_t, uint32_t>> pages; // page, its generation after the transfer
+            // A transfer that fills whole pages (its width the buffer's, both a multiple of the page's) writes one run of
+            // bytes from BP on: sent again with the same data after other uploads went over it (the hub puts the camera's
+            // picture over its 256 x 1024 T4 texture and the texture back, every frame), that run is copied back
+            // instead of swizzling every pixel again. Kept from the second time the same data comes.
+            std::vector<uint8_t> snapshot;
+            uint32_t snapshotAt = 0; // its first byte in the GS's memory
         };
-        std::unordered_map<uint64_t, Transfer> g_transfers;
+        // By place, the last few different data sent there (the game takes turns with two 256 x 1024 T4 textures at one
+        // place several times a frame on the name entry screen), the oldest dropped first.
+        constexpr size_t kTransfersAPlace = 4;
+        std::unordered_map<uint64_t, std::vector<Transfer>> g_transfers;
+
+        // The bytes a page-filling transfer writes, or 0 when it does not fill whole pages.
+        uint32_t pageRunBytes(const Image &im, uint32_t bits)
+        {
+            const uint32_t pageW = bits == 32 ? 64 : 128, pageH = bits == 32 ? 32 : bits == 8 ? 64 : 128;
+            if (im.x0 != 0 || im.y0 != 0 || im.w == 0 || im.h == 0 || im.w != im.bw * 64 || im.w % pageW || im.h % pageH)
+                return 0;
+            const uint64_t n = uint64_t(im.w) * im.h * bits / 8;
+            return uint64_t(im.bp) * 256 + n <= g_mem.size() * 4 ? static_cast<uint32_t>(n) : 0;
+        }
+
+        // A snapshot copied back: the pages it covers, the changed ones with a new generation.
+        void restore(const Transfer &t)
+        {
+            const uint32_t start = t.snapshotAt, end = start + static_cast<uint32_t>(t.snapshot.size());
+            for (uint32_t page = start >> 13; page <= (end - 1) >> 13; ++page)
+            {
+                const uint32_t a = std::max(start, page << 13), b = std::min(end, (page + 1) << 13);
+                const uint8_t *from = t.snapshot.data() + (a - start);
+                g_touched[page] = g_touchStamp;
+                if (std::memcmp(bytes() + a, from, b - a) != 0)
+                {
+                    std::memcpy(bytes() + a, from, b - a);
+                    g_pageGeneration[page] = g_generation;
+                }
+            }
+        }
 
         uint64_t hashBytes(const uint8_t *p, size_t size)
         {
@@ -656,7 +765,16 @@ namespace eyetoy::gs
                 uint64_t key = 0;
                 for (uint32_t v : place)
                     key = (key ^ v) * 0x100000001B3ull;
-                Transfer &t = g_transfers[key];
+                std::vector<Transfer> &sent = g_transfers[key];
+                auto found = std::find_if(sent.begin(), sent.end(), [&](const Transfer &x) { return x.hash == hash && x.place == place; });
+                if (found == sent.end())
+                {
+                    if (sent.size() >= kTransfersAPlace)
+                        sent.erase(sent.begin());
+                    sent.emplace_back();
+                    found = sent.end() - 1;
+                }
+                Transfer &t = *found;
                 if (t.hash == hash && t.place == place && !t.pages.empty() &&
                     std::all_of(t.pages.begin(), t.pages.end(), [](const auto &p) { return g_pageGeneration[p.first] == p.second; }))
                 {
@@ -668,6 +786,21 @@ namespace eyetoy::gs
                     return true;
                 }
                 record = &t;
+                if (t.hash == hash && t.place == place && !t.snapshot.empty())
+                {
+                    ++g_touchStamp;
+                    restore(t);
+                    t.pages.clear();
+                    for (uint32_t p = 0; p < 512; ++p)
+                        if (g_touched[p] == g_touchStamp)
+                            t.pages.emplace_back(static_cast<uint16_t>(p), g_pageGeneration[p]);
+                    im.active = false;
+                    g_counts.uploadBytes += count * 16;
+                    ++g_counts.uploadsRestored;
+                    if (traceUploads && g_frame == traceUploads)
+                        std::printf("[eyetoy:upload]   the same data again: copied back%c", 10);
+                    return true;
+                }
             }
             ++g_touchStamp;
             switch (im.psm)
@@ -714,6 +847,15 @@ namespace eyetoy::gs
             }
             if (record)
             {
+                // The same data a second time at a place it fills whole pages of: kept, to copy back next time.
+                const uint32_t run = record->hash == hash && record->place == transferPlace() ? pageRunBytes(im, bits) : 0;
+                if (run)
+                {
+                    record->snapshotAt = im.bp * 256;
+                    record->snapshot.assign(bytes() + record->snapshotAt, bytes() + record->snapshotAt + run);
+                }
+                else
+                    record->snapshot.clear();
                 record->hash = hash;
                 record->place = transferPlace();
                 record->pages.clear();
@@ -748,6 +890,15 @@ namespace eyetoy::gs
             }
         }
 
+        // EYETOY_TRACE_OFFSET=1: each frame's XYOFFSET values (context 1), for the frames' vertical place (study).
+        bool traceOffset() { static const bool on = std::getenv("EYETOY_TRACE_OFFSET") != nullptr; return on; }
+        std::vector<uint64_t> g_offsets;
+        void noteOffset(uint64_t d)
+        {
+            if (traceOffset() && std::find(g_offsets.begin(), g_offsets.end(), d) == g_offsets.end() && g_offsets.size() < 8)
+                g_offsets.push_back(d);
+        }
+
         void writeRegister(uint32_t a, uint64_t d)
         {
             switch (a)
@@ -767,7 +918,7 @@ namespace eyetoy::gs
             case 0x09: g_s.ctx[1].clamp = d; break;
             case 0x14: g_s.ctx[0].tex1 = d; break;
             case 0x15: g_s.ctx[1].tex1 = d; break;
-            case 0x18: g_s.ctx[0].xyoffset = d; break;
+            case 0x18: g_s.ctx[0].xyoffset = d; noteOffset(d); break;
             case 0x19: g_s.ctx[1].xyoffset = d; break;
             case 0x1a: g_s.prmodecont = d; break;
             case 0x1b: g_s.prmode = d; break;
@@ -909,6 +1060,14 @@ namespace eyetoy::gs
     void endFrame()
     {
         flush();
+        if (traceOffset())
+        {
+            std::printf("[eyetoy:offset] frame %llu:", static_cast<unsigned long long>(g_frame));
+            for (uint64_t d : g_offsets)
+                std::printf(" (%.4f, %.4f)", double(d & 0xFFFF) / 16.0, double((d >> 32) & 0xFFFF) / 16.0);
+            std::printf("%c", 10);
+            g_offsets.clear();
+        }
         for (const auto &[k, n] : g_texTrace)
             std::printf("[eyetoy:tex] frame %llu: TEX0 %016llx CLAMP %llx ALPHA %llx PRIM %llx: %llu triangles%c",
                         static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(std::get<0>(k)),
@@ -945,11 +1104,11 @@ namespace eyetoy::gs
             std::printf("[eyetoy:gs] ZBUF %llx TEST %llx (context 1)%c", static_cast<unsigned long long>(g_s.ctx[0].zbuf),
                         static_cast<unsigned long long>(g_s.ctx[0].test), 10);
         if (on && (frame <= 3 || frame % 300 == 0))
-            std::printf("[eyetoy:gs] frame %llu: %llu primitives, %llu batches, %llu textures decoded, %llu uploads (%llu KB, %llu unchanged and passed over), %llu points skipped\n",
+            std::printf("[eyetoy:gs] frame %llu: %llu primitives, %llu batches, %llu textures decoded (%llu found again), %llu uploads (%llu KB, %llu unchanged and passed over, %llu copied back), %llu points skipped\n",
                         static_cast<unsigned long long>(frame), static_cast<unsigned long long>(g_counts.prims),
-                        static_cast<unsigned long long>(g_counts.batches), static_cast<unsigned long long>(g_counts.decoded),
+                        static_cast<unsigned long long>(g_counts.batches), static_cast<unsigned long long>(g_counts.decoded), static_cast<unsigned long long>(g_counts.reused),
                         static_cast<unsigned long long>(g_counts.uploads), static_cast<unsigned long long>(g_counts.uploadBytes / 1024),
-                        static_cast<unsigned long long>(g_counts.uploadsSkipped), static_cast<unsigned long long>(g_counts.skipped));
+                        static_cast<unsigned long long>(g_counts.uploadsSkipped), static_cast<unsigned long long>(g_counts.uploadsRestored), static_cast<unsigned long long>(g_counts.skipped));
         g_counts = Counts{};
     }
     void serialize(bozo::state::Archive &a)
