@@ -803,6 +803,48 @@ def check_disc(path):
     return 0
 
 
+GB_PER_JOB = 1.5  # the game's recompiled code: about 1.2 GB for its largest files at -O1 (GCC 15)
+
+
+def available_memory():
+    """The memory free for new programs, in bytes (Windows: what the commit limit still allows, or the free physical
+    memory if less; Linux: MemAvailable), or None when it cannot be read."""
+    try:
+        if os.name == 'nt':
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong), ('totalPhys', ctypes.c_ulonglong),
+                            ('availPhys', ctypes.c_ulonglong), ('totalPageFile', ctypes.c_ulonglong),
+                            ('availPageFile', ctypes.c_ulonglong), ('totalVirtual', ctypes.c_ulonglong),
+                            ('availVirtual', ctypes.c_ulonglong), ('availExtended', ctypes.c_ulonglong)]
+            s = Status()
+            s.length = ctypes.sizeof(Status)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+                return None
+            return min(s.availPhys, s.availPageFile)
+        with open('/proc/meminfo') as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def default_jobs():
+    """The CPU's threads, fewer when the memory free would not hold them all: a compiler out of memory fails the build
+    ("cc1plus.exe: out of memory"), and a PC swapping takes longer than one compiling fewer files at once."""
+    jobs = os.cpu_count() or 4
+    avail = available_memory()
+    if avail:
+        by_memory = max(1, int(avail / (GB_PER_JOB * 2**30)))
+        if by_memory < jobs:
+            emit('INFO', 'jobs', '%d compile jobs at once, not %d: %.1f GB of memory free' % (by_memory, jobs, avail / 2**30))
+            jobs = by_memory
+    return jobs
+
+
 def main():
     ap = argparse.ArgumentParser(description='Builds EyeToy: Play (USA) as a native PC game from your own disc.')
     ap.add_argument('--disc', help='the disc image (.iso, .bin, .cue) or an extracted disc folder (default: the '
@@ -822,7 +864,7 @@ def main():
     ap.add_argument('--build-type', default='Release', choices=['Release', 'RelWithDebInfo', 'Debug'])
     ap.add_argument('--debug-info', choices=['yes', 'no'], help='debug information in the game (default: no with '
                     'the build kit, a player build; yes without it)')
-    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--jobs', type=int, help='compile jobs at once (default: the CPU threads, fewer when memory is short)')
     ap.add_argument('--redo', choices=STEPS, help='run this step and the ones after it again')
     ap.add_argument('--stop-after', choices=STEPS, help='stop once this step is done')
     ap.add_argument('--progress-lines', action='store_true', help='also print "progress <0 to 1> <text>" lines, for '
@@ -830,6 +872,8 @@ def main():
     args = ap.parse_args()
     global PROGRESS_LINES
     PROGRESS_LINES = args.progress_lines
+    if not args.jobs:
+        args.jobs = default_jobs()
     if not args.disc:
         # Built before: the game folder keeps the disc image (a link to the player's, or a copy), so an update builds
         # again without it (RecompLauncher's keeps_copy, after the player deleted their own).
