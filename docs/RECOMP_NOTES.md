@@ -831,3 +831,29 @@ it), so HFLIP is set off and the picture is mirrored in software as every webcam
 
 Untried: WSL's kernel has neither gspca_ov519 nor v4l2loopback, so nothing has read a V4L2 device yet. It needs a
 real Linux PC with the EyeToy or a webcam (a hand test).
+
+## The player release (2026-12-03)
+
+The release tooling is the ports' shared one, adapted from Shinobido_WOTN_Recomp's (itself TMB_Recomp's): `EyeToy
+Launcher.exe` (launcher/), `tools/eyetoy_build.py` (the build on the player's PC), the build kit
+(`tools/make_build_kit.py` and its MSYS2 pins: GCC, CMake, Ninja, an embeddable Python, an LGPL FFmpeg with the
+MPEG-2 decoder only, SDL3 and ImGui sources), `tools/make_release.py` (the zip: the launcher, `source\` from a commit
+plus the pinned BozoEngine, `kit\`, the licences), `tools/apply_update.py`, `recomplauncher.json` and the tag-driven
+workflow, which only drafts a release. `tools/fresh_mtimes.py` (portkit) re-dates the release's files before a build.
+
+What EyeToy needed of its own:
+- The build reads `SCUS_973.19` (its SHA-1 checked), `SYSTEM.CNF` and `MODULES/*.IRX` from the disc; the game reads
+  the rest (`DATA.WAD`, the movies) from `game\disc.iso`, a hard link to the player's image when it can be. The
+  prepared ELF keeps the executable's symbols: no symbol map is staged.
+- CMake: `EYETOY_FFMPEG_ROOT` (the kit's static FFmpeg, handed to BozoEngine; our movie player includes libavcodec
+  itself, so its headers are added to our targets), `EYETOY_GUI_SUBSYSTEM` (no console, linked static: one 46 MB
+  exe, no DLL), the window's icon resource.
+- The compile job count follows the free memory (1 GB a job; a compiler on the game's code peaks at 0.55 GB). The
+  first test build, with 16 jobs while two other ports built, failed with "cc1plus.exe: out of memory".
+
+Tested from a test zip (`0.1.0-test.1`, 144 MB) unzipped into a folder with a space, with Shinobido's kit (the same
+pins): the launcher's `--version` and `--self-check`, the disc check (the real disc accepted, a file of zeros
+refused), the whole build offline (configure 3 min, the compile about 6 min alone on 16 threads), the staged game's
+hidden hub walk byte-identical to the development build at five frames, and the intro movie decoded by the kit's
+FFmpeg. Not yet: the launcher's window clicked through by a player, the EyeToy driver prompt from the release build,
+the release workflow on GitHub (it needs a tag, the owner's go).

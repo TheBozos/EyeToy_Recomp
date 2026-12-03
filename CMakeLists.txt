@@ -116,6 +116,12 @@ set(eyetoy_runtime_sources ${eyetoy_port_sources} $<TARGET_OBJECTS:eyetoy_audio_
 list(FILTER eyetoy_runtime_sources EXCLUDE REGEX "eyetoy_main\\.cpp$")
 
 add_executable(eyetoy-headless runtime/eyetoy_main.cpp ${eyetoy_runtime_sources})
+# The movies (runtime/eyetoy_movie.cpp) use libavcodec too: BozoEngine links the kit's static FFmpeg publicly but adds
+# its headers to its own library only.
+if(BOZO_FFMPEG_ROOT)
+  set(eyetoy_ffmpeg_include "${BOZO_FFMPEG_ROOT}/include")
+endif()
+target_include_directories(eyetoy-headless PRIVATE ${eyetoy_ffmpeg_include})
 target_link_libraries(eyetoy-headless PRIVATE eyetoy_game bozo_host)
 target_include_directories(eyetoy-headless PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_audio_gen})
 add_dependencies(eyetoy-headless eyetoy_native_audio)
@@ -134,7 +140,7 @@ endif()
 if(EYETOY_WINDOW)
   add_executable(eyetoy runtime/eyetoy_main.cpp ${eyetoy_runtime_sources})
   target_link_libraries(eyetoy PRIVATE eyetoy_game bozo_host bozo_app)
-  target_include_directories(eyetoy PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_audio_gen})
+  target_include_directories(eyetoy PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${eyetoy_audio_gen} ${eyetoy_ffmpeg_include})
   add_dependencies(eyetoy eyetoy_native_audio)
   if(WIN32)
     target_link_libraries(eyetoy PRIVATE ${eyetoy_camera_libraries})

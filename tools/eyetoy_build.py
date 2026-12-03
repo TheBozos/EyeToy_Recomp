@@ -803,7 +803,7 @@ def check_disc(path):
     return 0
 
 
-GB_PER_JOB = 1.5  # the game's recompiled code: about 1.2 GB for its largest files at -O1 (GCC 15)
+GB_PER_JOB = 1.0  # measured: 0.55 GB at most for one compiler on the game's code (GCC 15, 2026-12-03)
 
 
 def available_memory():
@@ -872,8 +872,6 @@ def main():
     args = ap.parse_args()
     global PROGRESS_LINES
     PROGRESS_LINES = args.progress_lines
-    if not args.jobs:
-        args.jobs = default_jobs()
     if not args.disc:
         # Built before: the game folder keeps the disc image (a link to the player's, or a copy), so an update builds
         # again without it (RecompLauncher's keeps_copy, after the player deleted their own).
@@ -887,6 +885,8 @@ def main():
     load_engine(args.engine)
     if args.check:
         sys.exit(check_disc(args.disc))
+    if not args.jobs:
+        args.jobs = default_jobs()
     os.makedirs(os.path.abspath(args.out), exist_ok=True)
     if not os.environ.get(ALIAS_ENV):
         remove_stale_sources()
