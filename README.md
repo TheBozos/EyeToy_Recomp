@@ -56,6 +56,8 @@ pattern): no real camera is ever opened.
 | Rocket Rumble: a firework burst (VU1's random register) | A recorded clip as the camera (FFmpeg's test pattern, mirrored) |
 | ![The Playroom's menu over the clip camera](docs/screenshots/playroom_menu.png) | ![The Playroom's Underwater effect: the clip waving, fish and bubbles](docs/screenshots/playroom_underwater.png) |
 | The Playroom's menu | The Playroom: Underwater |
+| ![A video message played back: the clip camera's frames, compressed and decoded natively](docs/screenshots/video_message_playback.png) | |
+| A video message played back (its frames compressed and decoded natively) | |
 
 | Milestone | |
 |---|:---:|
@@ -76,6 +78,7 @@ pattern): no real camera is ever opened.
 | Movies (the intro, the hub's): decoded natively from the disc's PSS files, picture and sound | ✅ |
 | Window build (`eyetoy`): the picture, sound, keyboard / gamepad (BozoEngine's input.ini), hidden-window captures | ✅ |
 | Memory cards kept on disk (the user folder, `%APPDATA%\EyeToy_Recomp`): the progress file and profiles survive a restart, and a save over the progress file succeeds | ✅ |
+| Video messages: recorded from the camera (its compressed "ipum" frames encoded natively), played back (decoded natively, no IPU) and saved to the memory card | ✅ |
 | **The camera**: a simulated camera (a plain grey picture for now: enough for the menus' "camera attached" checks) | 🔧 |
 | The camera: a moving test picture (a synthetic hand waving where asked) drives the game's motion buttons, headless | ✅ |
 | The camera: a recorded clip (`EYETOY_CAMERA=clip:FILE`: a `.y4m`, or any video Windows plays) drives the menus and the games | ✅ |

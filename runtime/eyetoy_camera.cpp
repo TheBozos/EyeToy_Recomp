@@ -16,6 +16,8 @@
 // Foundation: runtime/eyetoy_camera_mf.cpp), "webcam[:N]" (the PC's webcam, in the window build only, opened when the
 // game starts the camera). A headless or hidden run never opens a real camera: the headless build has no webcam code.
 #include "eyetoy_camera_mf.h"
+#include "eyetoy_functions.h"
+#include "eyetoy_ipum.h"
 #include "eyetoy_port.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/runtime.h"
@@ -194,9 +196,12 @@ namespace eyetoy
         // ov519VideoStream::init(this, format, size, framerate) 0x15bd70: the stream's size set (sceVideoStream::init's
         // table), the camera configured. With a source: initialised (2). Without: no camera (0), as sceCamera::init
         // failing leaves it.
+        uint32_t g_ov519Stream = 0; // the camera's stream (ov519VideoStream::init's this)
+
         void streamInit(uint8_t *, R5900Context *ctx, Runtime *)
         {
             const uint32_t self = ctx->r[4].uw[0];
+            g_ov519Stream = self;
             const uint32_t size = ctx->r[6].uw[0] & 0xFFu;
             wr32(self + 0x0c, 0);
             wr32(self + 0x10, size == 1 ? 160 : size == 2 ? 640 : 320);
@@ -342,6 +347,14 @@ namespace eyetoy
             return w;
         }
 
+        // The source's planes the last acquire took its picture from (Y, Cb, Cr; null: the grey picture), for the
+        // camera's compressed frames (cameraPacket, below). They stay valid until the next acquire.
+        struct Planes
+        {
+            const uint8_t *y = nullptr, *cb = nullptr, *cr = nullptr;
+            uint32_t width = 0, height = 0, chromaW = 0, chromaH = 0;
+        } g_planes;
+
         // ov519VideoStream::acquire(this) 0x15c410: the newest frame into the attached images; its number, or -1
         // when the stream is not started.
         void streamAcquire(uint8_t *, R5900Context *ctx, Runtime *)
@@ -362,6 +375,7 @@ namespace eyetoy
                 loadClipFrame((gameFrames() - g_streamStart) * c.rateNum / (uint64_t(c.rateDen) * 60)))
             {
                 const uint8_t *y = c.planes.data(), *cb = y + size_t(c.width) * c.height, *cr = cb + size_t(c.chromaW) * c.chromaH;
+                g_planes = {y, cb, cr, c.width, c.height, c.chromaW, c.chromaH};
                 blit16(rd32(self + 0x18), y, c.width, c.height);
                 blit16(rd32(self + 0x1c), cr, c.chromaW, c.chromaH);
                 blit16(rd32(self + 0x20), cb, c.chromaW, c.chromaH);
@@ -370,14 +384,22 @@ namespace eyetoy
             else if (const cameramf::Frame *f = source() == Source::Video
                                                     ? cameramf::fileFrameAt(static_cast<int64_t>((gameFrames() - g_streamStart) * 10000000ull / 60))
                                                     : nullptr)
+            {
+                g_planes = {f->y.data(), f->cb.data(), f->cr.data(), f->width, f->height, f->width, f->height};
                 blitFrame(self, *f);
+            }
 #endif
 #if defined(_WIN32) && defined(EYETOY_WITH_WINDOW)
             else if (source() == Source::Webcam && cameramf::webcamFrame(g_webcamFrame))
-                blitFrame(self, g_webcamFrame);
+            {
+                const cameramf::Frame &f = g_webcamFrame;
+                g_planes = {f.y.data(), f.cb.data(), f.cr.data(), f.width, f.height, f.width, f.height};
+                blitFrame(self, f);
+            }
 #endif
             else
             {
+                g_planes = {};
                 fill16(rd32(self + 0x18), 128);
                 fill16(rd32(self + 0x1c), 128);
                 fill16(rd32(self + 0x20), 128);
@@ -395,6 +417,185 @@ namespace eyetoy
                             static_cast<unsigned long long>(gameFrames()),
                             static_cast<unsigned long long>(gameFrames() - g_streamStart));
             ret(ctx, frame);
+        }
+
+        // --- The camera's compressed frames: "ipum" packets (runtime/eyetoy_ipum.h says the format) ---------------
+        // On the console the EyeToy sends every picture compressed; ov519VideoStream::acquire copies the newest packet
+        // into the stream's buffer (+0x28, 0x8000 bytes) and decodes it on the IPU. A video message keeps those packets:
+        // VideoStreamWriter::Write takes the stream's packet (sceVideo::get_bitstream) and decodes it for the preview,
+        // VideoStreamReader::Read decodes the stored ones (both through ipu_decompressYCrCb). Here the packet is made on
+        // demand from the picture the last acquire took, and decoded natively: no IPU.
+
+        uint32_t g_packetFrame = ~0u;       // the stream frame the packet in its buffer was made from
+        uint32_t g_packetBuffer = 0;
+
+        bool mirrored()
+        {
+            static const bool on = [] { const char *v = std::getenv("EYETOY_CAMERA_MIRROR"); return !(v && *v == '0'); }();
+            return on;
+        }
+
+        // The last acquire's picture at w x h (4:2:0), as blit16 samples it for the images: mirrored, the wave's hand
+        // on top.
+        void cameraPicture(ipum::Picture &p, int w, int h, uint32_t frame)
+        {
+            p.resize(w, h);
+            const Planes &s = g_planes;
+            if (s.y && s.width && s.height && s.chromaW && s.chromaH)
+            {
+                const bool m = mirrored();
+                for (int y = 0; y < h; ++y)
+                {
+                    const uint8_t *row = s.y + size_t(uint32_t(y) * s.height / uint32_t(h)) * s.width;
+                    for (int x = 0; x < w; ++x)
+                        p.y[size_t(y) * w + x] = row[uint32_t(m ? w - 1 - x : x) * s.width / uint32_t(w)];
+                }
+                const int cw = w / 2, ch = h / 2;
+                for (int y = 0; y < ch; ++y)
+                {
+                    const size_t row = size_t(uint32_t(y) * s.chromaH / uint32_t(ch)) * s.chromaW;
+                    for (int x = 0; x < cw; ++x)
+                    {
+                        const size_t at = row + uint32_t(m ? cw - 1 - x : x) * s.chromaW / uint32_t(cw);
+                        p.cb[size_t(y) * cw + x] = s.cb[at];
+                        p.cr[size_t(y) * cw + x] = s.cr[at];
+                    }
+                }
+            }
+            const Wave &wv = wave();
+            const uint64_t now = gameFrames();
+            if (wv.on && now >= wv.from && now <= wv.to)
+            {
+                // The hand as rect16 draws it on a 320 x 240 picture, scaled.
+                const int swing = (frame & 1) ? 16 : -16;
+                const int x0 = (wv.x - 20 + swing) * w / 320, y0 = (wv.y - 20) * h / 240, n = 40 * w / 320, m = 40 * h / 240;
+                for (int y = std::max(0, y0); y < std::min(h, y0 + m); ++y)
+                    for (int x = std::max(0, x0); x < std::min(w, x0 + n); ++x)
+                        p.y[size_t(y) * w + x] = 235;
+            }
+        }
+
+        // mymemalign(align, size) 0x13dee0, called from a port function: the game's allocation, the context restored.
+        uint32_t guestMemalign(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t align, uint32_t size)
+        {
+            const R5900Context saved = *ctx;
+            ctx->r[4].sd[0] = align;
+            ctx->r[5].sd[0] = size;
+            mymemalign_0x13dee0(rdram, ctx, rt);
+            const uint32_t p = ctx->r[2].uw[0];
+            const bool leaving = ctx->leaving;
+            *ctx = saved;
+            ctx->leaving = ctx->leaving || leaving;
+            return p;
+        }
+
+        // sceVideo::get_bitstream(this) 0x158a80: its stream's packet (sceVideoStream::bitstream: +0x28). For the
+        // camera, the packet of the picture the last acquire took, made once per frame.
+        void getBitstream(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t video = ctx->r[4].uw[0];
+            const uint32_t stream = video ? rd32(video + 0x0c) : 0;
+            if (!stream)
+            {
+                ret(ctx, 0);
+                return;
+            }
+            if (stream != g_ov519Stream)
+            {
+                ret(ctx, static_cast<int32_t>(rd32(stream + 0x28)));
+                return;
+            }
+            uint32_t buffer = rd32(stream + 0x28);
+            if (!buffer)
+            {
+                buffer = guestMemalign(rdram, ctx, rt, 0x40, 0x8000); // as ov519VideoStream::init allocates it
+                wr32(stream + 0x28, buffer);
+            }
+            const uint32_t frame = rd32(stream + 0x0c);
+            if (buffer && (frame != g_packetFrame || buffer != g_packetBuffer))
+            {
+                const int w = int(rd32(stream + 0x10)) & ~15, h = int(rd32(stream + 0x14)) & ~15;
+                ipum::Picture p;
+                cameraPicture(p, w, h, frame);
+                // About 2.6 KB for a 160 x 112 picture: ten seconds at 60 frames fit the 1,618 KB the game asks for.
+                const size_t target = size_t(2600) * size_t(w) * size_t(h) / (160 * 112);
+                int scale = 0;
+                std::vector<uint8_t> data = ipum::encode(p, target, &scale);
+                if (data.size() > 0x8000 - 16)
+                    data.resize(0x8000 - 16);
+                const uint32_t size = uint32_t(16 + data.size());
+                wr32(buffer, 0x6d757069); // "ipum"
+                wr32(buffer + 4, size);
+                wr32(buffer + 8, 0);
+                wr32(buffer + 12, 0);
+                std::memcpy(g_ram + ((buffer + 16) & 0x1FFFFFFu), data.data(), data.size());
+                std::memset(g_ram + ((buffer + size) & 0x1FFFFFFu), 0, (16 - (size & 15)) & 15);
+                g_packetFrame = frame;
+                g_packetBuffer = buffer;
+                if (trace() && (frame <= 2 || frame % 600 == 0))
+                    std::printf("[eyetoy:camera] packet for frame %u: %ux%u, %u bytes, scale %d\n", frame, w, h, size, scale);
+            }
+            ret(ctx, static_cast<int32_t>(buffer));
+        }
+
+        // An image's bytes per sample: sceImage16 (pixsize 0x13cc10) or sceImage8 (0x13cc20), by its vtable.
+        uint32_t pixelSize(uint32_t image)
+        {
+            const uint32_t fn = rd32(rd32(image) + 0x14);
+            return fn == 0x13cc20 ? 1 : 2;
+        }
+
+        // A plane of w x h samples into an image (its own size: a larger one samples the plane, as 4:4:4 images
+        // take 4:2:0 chroma).
+        void planeToImage(uint32_t image, const std::vector<uint8_t> &plane, int w, int h)
+        {
+            if (!image)
+                return;
+            const uint32_t iw = rd32(image + 4), ih = rd32(image + 8), data = rd32(image + 0x14);
+            if (!data || !iw || !ih || iw > 1024 || ih > 1024)
+                return;
+            const uint32_t bytes = pixelSize(image);
+            uint8_t *out = g_ram + (data & 0x1FFFFFFu);
+            for (uint32_t y = 0; y < ih; ++y)
+            {
+                const uint8_t *row = plane.data() + size_t(std::min<uint32_t>(y * uint32_t(h) / ih, uint32_t(h - 1))) * w;
+                for (uint32_t x = 0; x < iw; ++x)
+                {
+                    const uint8_t v = row[std::min<uint32_t>(x * uint32_t(w) / iw, uint32_t(w - 1))];
+                    if (bytes == 1)
+                        out[size_t(y) * iw + x] = v;
+                    else
+                    {
+                        const uint16_t v16 = v;
+                        std::memcpy(out + (size_t(y) * iw + x) * 2, &v16, 2);
+                    }
+                }
+            }
+        }
+
+        // ipu_decompressYCrCb(packet, work, Y, Cr, Cb) 0x15de80: a packet's picture into the three images. Its size
+        // in macroblocks is the Y image's (as the IPU loop counts them); the work buffer is the IPU's and goes unused.
+        void decompressYCrCb(uint8_t *, R5900Context *ctx, Runtime *)
+        {
+            const uint32_t packet = ctx->r[4].uw[0], y = ctx->r[6].uw[0], cr = ctx->r[7].uw[0], cb = ctx->r[8].uw[0];
+            ctx->pc = ctx->r[31].uw[0];
+            if (!packet || !y)
+                return;
+            const uint32_t size = rd32(packet + 4);
+            const int w = int(rd32(y + 4)) & ~15, h = int(rd32(y + 8)) & ~15;
+            if (size <= 16 || size > 0x100000 || w < 16 || h < 16)
+                return;
+            ipum::Picture p;
+            p.resize(w, h);
+            if (!ipum::decode(g_ram + ((packet + 16) & 0x1FFFFFFu), size - 16, p))
+            {
+                static int told = 0;
+                if (told++ < 3)
+                    std::fprintf(stderr, "[eyetoy:camera] a packet (%u bytes at %x, %s, ra %x) did not decode whole\n", size, packet, packet == g_packetBuffer ? "the camera's" : "a stored one", ctx->r[31].uw[0]);
+            }
+            planeToImage(y, p.y, w, h);
+            planeToImage(cr, p.cr, w / 2, h / 2);
+            planeToImage(cb, p.cb, w / 2, h / 2);
         }
     } // namespace
 
@@ -417,5 +618,7 @@ namespace eyetoy
         r.registerFunction(0x15c790, streamSetAttribute); // ov519VideoStream::setAttribute
         r.registerFunction(0x15c7f0, streamStart);        // ov519VideoStream::start
         r.registerFunction(0x15c890, streamStop);         // ov519VideoStream::stop
+        r.registerFunction(0x158a80, getBitstream);       // sceVideo::get_bitstream
+        r.registerFunction(0x15de80, decompressYCrCb);    // ipu_decompressYCrCb
     }
 } // namespace eyetoy

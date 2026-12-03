@@ -650,3 +650,40 @@ with its cards on disk: every save after the first failed. `runtime/eyetoy_mc.cp
 stub already, so no regeneration) as the engine does except for that result, from the engine's public card state
 (`Libraries::mc`). The save now writes its three files and returns to the menu. An engine fix belongs to BozoEngine's
 maintainers: `runtime/libs/mc.cpp`'s mkdir, -8 for an existing entry where libmc gives -4.
+
+### Profiles and video messages: the camera's compressed frames (2026-12-03)
+
+Creating a profile works with the clip camera as it was: Single Player Game, Create New Profile, the name, the three
+photos (Happy, Sad, Silly: the camera's picture in the outline, a countdown each), the review, the profile saved.
+
+Recording a video message stopped the run at its first picture: an unhandled write to IPU_CMD (0x10002000) in
+`ipu_setup`. The EyeToy sends the console every picture compressed, as an "ipum" packet: "ipum" at +0, the packet's
+size at +4, the stream from +0x10. `ov519VideoStream::acquire` copies the newest packet into the stream's buffer
+(+0x28, 0x8000 bytes from `mymemalign(64, 0x8000)` in its init) and decodes it on the IPU; a video message keeps the
+packets themselves: `VideoStreamWriter::Write` takes the stream's packet (`sceVideo::get_bitstream`), stores it whole
+and decodes it for the preview, `VideoStreamReader::Read` decodes stored ones, both with `ipu_decompressYCrCb`. The
+port's camera answers `acquire` with pictures and its `init` never made the buffer, so the writer handed the decoder
+nothing, and the decoder drives the IPU.
+
+The stream, read from `ipu_setup`, `getFlags` and `ipu_decompressYCrCb`'s IPU commands: a flags byte that becomes
+IPU_CTRL bits 16-23 (intra DC precision, alternate scan (cleared), intra VLC format, q scale type, MPEG-1); the first
+macroblock's type (VDEC table 1) and a 5-bit quantiser scale (FDEC); for each later macroblock its address increment
+and type (VDEC tables 0 and 1); each macroblock's six intra blocks (BDEC, MBI set, DC reset only on the first). That is
+an MPEG intra slice body over the whole picture, 4:2:0, with MPEG's default intra matrix (sceIpuInit's SETIQ table at
+0x32d910, zigzag order). `macroblock_411unpack16` then copies each 16 x 16 Y and 8 x 8 Cb, Cr into the images.
+
+Both ends are now the port's, at the game's functions and with no IPU: `runtime/eyetoy_ipum.cpp` encodes a picture
+as such a stream (MPEG-1, the quantiser raised until the packet fits about 2.6 KB for 160 x 112, so ten seconds at 60
+frames fit the 1,618 KB the game asks for) and decodes one (MPEG-1 and MPEG-2 dequantisation, B.14; table B.15
+streams are reported, not decoded). `sceVideo::get_bitstream` (0x158a80) makes the camera's packet from the picture
+the last acquire took, once a frame, in the buffer the game's init would have made; `ipu_decompressYCrCb` (0x15de80)
+decodes a packet into the three images (16- or 8-bit samples by the image's `pixsize`).
+
+`tools/ipum_check.cpp` and `tools/ipum_check.py` check the codec: pictures (FFmpeg's testsrc2, a Mandelbrot, cellular
+noise, sparse dots for long zero runs) encoded at quantiser scales 2 to 31 decode here and, written as an MPEG-1
+elementary stream with the same macroblocks, in FFmpeg; the two pictures differ by the IDCT's rounding at most (1
+level, 65 dB and up).
+
+In the game (the clip camera): the 10-second message records with its preview, plays back ("view this new message?"
+Yes), and "view this message again?" No (TRIANGLE on the pad; CIRCLE does nothing there) asks to save 1,617 KB and
+saves: MCS_CREATE_DIR, then three files written, "Save complete." Every packet decoded whole.
