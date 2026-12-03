@@ -407,7 +407,8 @@ with a size of -1. MSTR61D's `StoreHOST0FileName` (0x58674) is now answered nati
 It keeps the name, as the routine does, and a `wadlink0:` name found in DATA.WAD also sets the entry's first sector
 and the by-sector flag (and 0x62930, as registration does for such files), so the stream is read from the disc by
 sector, like the banks. Recorded headless (`--wav`), the hub now plays its music between the effects (before: silence),
-and Disco Stars (intro, "Boogie Pants", the spoken lines) and Beat Freak (intro, "Bangin'", dialogue) stream theirs.
+and Disco Stars (intro, "Boogie Pants", the spoken lines) and Beat Freak (intro, "Bangin'", dialogue) stream theirs. The other ten mini-games, recorded the same way through their walks, play their music to the end
+of the recording (4,300 frames), silent only for a second at a scene's change.
 (An earlier reading of this table at 0x7b5a4 was wrong: the pointer is at 0x70000 - 0x4a5c.)
 
 Mirror Time's flips show black around the camera picture as it turns: the game's own. Each frame starts with an
