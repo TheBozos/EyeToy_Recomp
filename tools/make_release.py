@@ -70,6 +70,16 @@ FLAVOR = 'bozo'
 TOP = 'EyeToy_Recomp_Bozo'
 # RecompLauncher's manifest (recomplauncher.com/sdk): at the repo's top, shipped at the zip's top.
 RECOMPLAUNCHER_JSON = 'recomplauncher.json'
+RECOMPLAUNCHER_DONE = b'"{install}/game/built_from.ini"'
+
+
+def release_manifest(manifest, version):
+    """The shipped recomplauncher.json: prepare's done names game/built_<version>.ini (the build writes it beside
+    built_from.ini), so after an update RecompLauncher finds it missing and builds the game again. The repository's
+    manifest keeps built_from.ini (a checkout's builds are not versioned)."""
+    if manifest.count(RECOMPLAUNCHER_DONE) != 1:
+        raise ReleaseError('recomplauncher.json: prepare.done must be ["{install}/game/built_from.ini"]')
+    return manifest.replace(RECOMPLAUNCHER_DONE, b'"{install}/game/built_%s.ini"' % version.encode())
 VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')
 MSYS2_SOURCES = 'https://repo.msys2.org/mingw/sources/'
 # The launcher's font (launcher/CMakeLists.txt pins the same commit and hash).
@@ -788,6 +798,7 @@ class Release:
             write_text(os.path.join(self.stage, 'CHANGELOG.md'), text, crlf=True)
         # RecompLauncher's manifest at the top, next to the launcher, where RecompLauncher reads it: the commit's.
         manifest = git('show', '%s:%s' % (self.commit, RECOMPLAUNCHER_JSON), binary=True)
+        manifest = release_manifest(manifest, self.version)
         with open(os.path.join(self.stage, RECOMPLAUNCHER_JSON), 'wb') as f:
             f.write(manifest)
 

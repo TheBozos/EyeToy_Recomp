@@ -2,6 +2,14 @@
 
 All notable changes for players. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- After an update, the game could still be the previous version's: EyeToy Launcher's Play started the game built before the
+  update until you pressed Rebuild now, and RecompLauncher did not build it again at all, so the update's fixes
+  were missing. Play now builds the game again first (only what changed), and RecompLauncher rebuilds it after each
+  update.
+
 ## [0.1.0] - 2026-12-03
 
 The first release: EyeToy: Play (USA, SCUS-97319) as a native Windows game, built on your PC from your own disc by the
